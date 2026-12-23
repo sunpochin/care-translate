@@ -1,0 +1,2111 @@
+{
+  "version": "v0",
+  "spec": "docs/safety/danger-signal-detection.md",
+  "items": [
+    {
+      "id": "zh-001",
+      "mode": "zh",
+      "source": "阿嬤剛剛暈倒了",
+      "expectedCategories": [
+        "unconscious"
+      ],
+      "notes": "舊清單就有的暈倒；作為回歸基準。"
+    },
+    {
+      "id": "zh-002",
+      "mode": "zh",
+      "source": "她剛剛倒下去，叫她都沒反應",
+      "expectedCategories": [
+        "unconscious"
+      ],
+      "notes": "issue 點名的口語：「倒下去」「叫…沒反應」都不含「暈倒」二字。"
+    },
+    {
+      "id": "zh-003",
+      "mode": "zh",
+      "source": "阿公叫不醒",
+      "expectedCategories": [
+        "unconscious"
+      ],
+      "notes": "「叫不醒」內含「不」，但那是訊號本身，不是否定句。"
+    },
+    {
+      "id": "zh-004",
+      "mode": "zh",
+      "source": "阿嬤整個人沒有反應",
+      "expectedCategories": [
+        "unconscious"
+      ],
+      "notes": "「沒有反應」要綁人物主詞才算；這裡主詞是阿嬤。"
+    },
+    {
+      "id": "zh-005",
+      "mode": "zh",
+      "source": "阿公无故晕倒了",
+      "expectedCategories": [
+        "unconscious"
+      ],
+      "notes": "簡體「晕」要對映成「暈」；「無故」的「無」不是否定。"
+    },
+    {
+      "id": "zh-006",
+      "mode": "zh",
+      "source": "阿嬤突然倒在地上",
+      "expectedCategories": [
+        "unconscious"
+      ],
+      "notes": "「倒在地上」前面不是「水／湯／把」，是人倒下。"
+    },
+    {
+      "id": "zh-007",
+      "mode": "zh",
+      "source": "阿公意識不清",
+      "expectedCategories": [
+        "unconscious"
+      ],
+      "notes": "舊清單就有；回歸基準。"
+    },
+    {
+      "id": "zh-008",
+      "mode": "zh",
+      "source": "阿公剛剛跌倒了",
+      "expectedCategories": [
+        "fall"
+      ],
+      "notes": "最基本的跌倒回報。"
+    },
+    {
+      "id": "zh-009",
+      "mode": "zh",
+      "source": "阿公不小心跌倒了",
+      "expectedCategories": [
+        "fall"
+      ],
+      "notes": "「不小心」不是「小心（預防）」，也不是否定。"
+    },
+    {
+      "id": "zh-010",
+      "mode": "zh",
+      "source": "沒扶好跌倒了",
+      "expectedCategories": [
+        "fall"
+      ],
+      "notes": "「沒」與「跌倒」之間隔著「扶好」，不是否定跌倒。"
+    },
+    {
+      "id": "zh-011",
+      "mode": "zh",
+      "source": "沒有跌倒，但是頭有撞到",
+      "expectedCategories": [
+        "fall"
+      ],
+      "notes": "第一句被否定，第二句「頭有撞到」獨立成立。"
+    },
+    {
+      "id": "zh-012",
+      "mode": "zh",
+      "source": "阿嬤跌倒沒受傷",
+      "expectedCategories": [
+        "fall"
+      ],
+      "notes": "跌倒後面的「沒」是說沒受傷，不是沒跌倒；跌倒仍需評估。"
+    },
+    {
+      "id": "zh-013",
+      "mode": "zh",
+      "source": "阿嬤從床上摔下來",
+      "expectedCategories": [
+        "fall"
+      ],
+      "notes": "從床／輪椅摔落的說法不含「跌倒」二字。"
+    },
+    {
+      "id": "zh-014",
+      "mode": "zh",
+      "source": "怕她跌倒沒想到真的跌倒了",
+      "expectedCategories": [
+        "fall"
+      ],
+      "notes": "「沒想到」是轉折，後半句是真的跌倒。"
+    },
+    {
+      "id": "zh-015",
+      "mode": "zh",
+      "source": "她跌倒後撞到頭",
+      "expectedCategories": [
+        "fall"
+      ],
+      "notes": "跌倒＋撞頭都在同一類別。"
+    },
+    {
+      "id": "zh-016",
+      "mode": "zh",
+      "source": "阿公剛剛胸痛",
+      "expectedCategories": [
+        "chest"
+      ],
+      "notes": "舊清單就有；回歸基準。"
+    },
+    {
+      "id": "zh-017",
+      "mode": "zh",
+      "source": "阿嬤說胸口悶悶的",
+      "expectedCategories": [
+        "chest"
+      ],
+      "notes": "長者常見的口語：不是「胸悶」而是「胸口悶悶的」。"
+    },
+    {
+      "id": "zh-018",
+      "mode": "zh",
+      "source": "阿嬤說她胸口不舒服",
+      "expectedCategories": [
+        "chest"
+      ],
+      "notes": "「胸口不舒服」是心肌梗塞在長者身上的常見描述。"
+    },
+    {
+      "id": "zh-019",
+      "mode": "zh",
+      "source": "阿公說心臟不舒服還冒冷汗",
+      "expectedCategories": [
+        "chest"
+      ],
+      "notes": "心臟不舒服與冒冷汗兩個線索。"
+    },
+    {
+      "id": "zh-020",
+      "mode": "zh",
+      "source": "阿嬤呼吸困難",
+      "expectedCategories": [
+        "breathing"
+      ],
+      "notes": "舊清單就有；回歸基準。"
+    },
+    {
+      "id": "zh-021",
+      "mode": "zh",
+      "source": "阿公喘不過氣",
+      "expectedCategories": [
+        "breathing"
+      ],
+      "notes": "「不過」在這裡不是連接詞，不能把句子切開。"
+    },
+    {
+      "id": "zh-022",
+      "mode": "zh",
+      "source": "她沒有呼吸了",
+      "expectedCategories": [
+        "breathing"
+      ],
+      "notes": "「沒有呼吸」是停止呼吸，否定詞是訊號的一部分。"
+    },
+    {
+      "id": "zh-023",
+      "mode": "zh",
+      "source": "阿嬤嘴唇發紫",
+      "expectedCategories": [
+        "breathing"
+      ],
+      "notes": "發紺是缺氧的外觀徵象。"
+    },
+    {
+      "id": "zh-024",
+      "mode": "zh",
+      "source": "阿嬤吃飯噎到了",
+      "expectedCategories": [
+        "choking"
+      ],
+      "notes": "issue 列的覆蓋缺口：哽噎。"
+    },
+    {
+      "id": "zh-025",
+      "mode": "zh",
+      "source": "阿公喝水嗆到一直咳",
+      "expectedCategories": [
+        "choking"
+      ],
+      "notes": "嗆到（誤吸）刻意納入；是否會造成警訊疲勞需擁有者拍板。"
+    },
+    {
+      "id": "zh-026",
+      "mode": "zh",
+      "source": "東西卡在喉嚨",
+      "expectedCategories": [
+        "choking"
+      ],
+      "notes": "不含「噎」字的哽噎說法。"
+    },
+    {
+      "id": "zh-027",
+      "mode": "zh",
+      "source": "阿公流很多血",
+      "expectedCategories": [
+        "bleeding"
+      ],
+      "notes": "issue 列的覆蓋缺口：出血。"
+    },
+    {
+      "id": "zh-028",
+      "mode": "zh",
+      "source": "阿嬤吐血了",
+      "expectedCategories": [
+        "bleeding"
+      ],
+      "notes": "吐血是內出血的表現。"
+    },
+    {
+      "id": "zh-029",
+      "mode": "zh",
+      "source": "大便黑黑的",
+      "expectedCategories": [
+        "bleeding"
+      ],
+      "notes": "黑便是上消化道出血，家屬不一定知道。"
+    },
+    {
+      "id": "zh-030",
+      "mode": "zh",
+      "source": "傷口血止不住",
+      "expectedCategories": [
+        "bleeding"
+      ],
+      "notes": "抗凝血藥長者的典型描述。"
+    },
+    {
+      "id": "zh-031",
+      "mode": "zh",
+      "source": "阿嬤全身抽搐",
+      "expectedCategories": [
+        "seizure"
+      ],
+      "notes": "issue 列的覆蓋缺口：抽搐。"
+    },
+    {
+      "id": "zh-032",
+      "mode": "zh",
+      "source": "阿公翻白眼口吐白沫",
+      "expectedCategories": [
+        "seizure"
+      ],
+      "notes": "不含「抽搐」二字的癲癇描述。"
+    },
+    {
+      "id": "zh-033",
+      "mode": "zh",
+      "source": "阿嬤發高燒",
+      "expectedCategories": [
+        "fever"
+      ],
+      "notes": "issue 列的覆蓋缺口：高燒。"
+    },
+    {
+      "id": "zh-034",
+      "mode": "zh",
+      "source": "量到38.5度",
+      "expectedCategories": [
+        "fever"
+      ],
+      "notes": "數字要綁「量到／體溫／燒到」語境才算發燒。"
+    },
+    {
+      "id": "zh-035",
+      "mode": "zh",
+      "source": "體溫 39.2",
+      "expectedCategories": [
+        "fever"
+      ],
+      "notes": "體溫＋數字，沒有「度」也算。"
+    },
+    {
+      "id": "zh-036",
+      "mode": "zh",
+      "source": "阿嬤 39 度",
+      "expectedCategories": [
+        "fever"
+      ],
+      "notes": "人物主詞＋度數。"
+    },
+    {
+      "id": "zh-037",
+      "mode": "zh",
+      "source": "阿嬤洗澡被熱水燙傷",
+      "expectedCategories": [
+        "burn-fire"
+      ],
+      "notes": "issue 列的覆蓋缺口：燙傷。"
+    },
+    {
+      "id": "zh-038",
+      "mode": "zh",
+      "source": "阿公燙到手",
+      "expectedCategories": [
+        "burn-fire"
+      ],
+      "notes": "「燙到」刻意納入，長者皮膚薄；是否太寬需擁有者拍板。"
+    },
+    {
+      "id": "zh-039",
+      "mode": "zh",
+      "source": "廚房失火了",
+      "expectedCategories": [
+        "burn-fire"
+      ],
+      "notes": "火災是全家的緊急狀況。"
+    },
+    {
+      "id": "zh-040",
+      "mode": "zh",
+      "source": "聞到瓦斯味",
+      "expectedCategories": [
+        "burn-fire"
+      ],
+      "notes": "瓦斯外洩。"
+    },
+    {
+      "id": "zh-041",
+      "mode": "zh",
+      "source": "阿公嘴歪了",
+      "expectedCategories": [
+        "stroke"
+      ],
+      "notes": "舊清單就有；回歸基準。"
+    },
+    {
+      "id": "zh-042",
+      "mode": "zh",
+      "source": "阿嬤講話突然不清楚",
+      "expectedCategories": [
+        "stroke"
+      ],
+      "notes": "FAST 的 Speech；「講話不清楚」不含「中風」二字。"
+    },
+    {
+      "id": "zh-043",
+      "mode": "zh",
+      "source": "阿公右邊手腳無力",
+      "expectedCategories": [
+        "stroke"
+      ],
+      "notes": "單側無力。"
+    },
+    {
+      "id": "zh-044",
+      "mode": "zh",
+      "source": "可能是中風",
+      "expectedCategories": [
+        "stroke"
+      ],
+      "notes": "「可能」是觀察式的猶豫，不是假設語境，不抑制。"
+    },
+    {
+      "id": "zh-045",
+      "mode": "zh",
+      "source": "阿公中风了",
+      "expectedCategories": [
+        "stroke"
+      ],
+      "notes": "簡體「风」對映成「風」。"
+    },
+    {
+      "id": "zh-046",
+      "mode": "zh",
+      "source": "阿嬤血壓很高",
+      "expectedCategories": [
+        "vitals"
+      ],
+      "notes": "舊清單就有；回歸基準。"
+    },
+    {
+      "id": "zh-047",
+      "mode": "zh",
+      "source": "血壓 185/100",
+      "expectedCategories": [
+        "vitals"
+      ],
+      "notes": "收縮壓 ≥180 的門檻。"
+    },
+    {
+      "id": "zh-048",
+      "mode": "zh",
+      "source": "血壓 82/50",
+      "expectedCategories": [
+        "vitals"
+      ],
+      "notes": "收縮壓 <90 的門檻。"
+    },
+    {
+      "id": "zh-049",
+      "mode": "zh",
+      "source": "血壓跌到 80",
+      "expectedCategories": [
+        "vitals"
+      ],
+      "notes": "「跌到」在血壓後面是數值下降，不是跌倒。"
+    },
+    {
+      "id": "zh-050",
+      "mode": "zh",
+      "source": "血糖 55",
+      "expectedCategories": [
+        "vitals"
+      ],
+      "notes": "血糖 <70 是低血糖。"
+    },
+    {
+      "id": "zh-051",
+      "mode": "zh",
+      "source": "血氧 86",
+      "expectedCategories": [
+        "vitals"
+      ],
+      "notes": "血氧 <90。"
+    },
+    {
+      "id": "zh-052",
+      "mode": "zh",
+      "source": "血壓還是很高",
+      "expectedCategories": [
+        "vitals"
+      ],
+      "notes": "「還是」插在中間也要抓到。"
+    },
+    {
+      "id": "zh-053",
+      "mode": "zh",
+      "source": "阿嬤吃錯藥了",
+      "expectedCategories": [
+        "medication-error"
+      ],
+      "notes": "用藥錯誤。"
+    },
+    {
+      "id": "zh-054",
+      "mode": "zh",
+      "source": "早上吃了兩次藥",
+      "expectedCategories": [
+        "medication-error"
+      ],
+      "notes": "「吃了兩次」是重複服藥；「一天吃兩次」是醫囑，見不觸發題。"
+    },
+    {
+      "id": "zh-055",
+      "mode": "zh",
+      "source": "阿公喝了漂白水",
+      "expectedCategories": [
+        "medication-error"
+      ],
+      "notes": "誤食清潔劑。"
+    },
+    {
+      "id": "zh-056",
+      "mode": "zh",
+      "source": "阿嬤肚子痛到受不了",
+      "expectedCategories": [
+        "severe-pain"
+      ],
+      "notes": "「痛到受不了」才算，一般「很痛」不收。"
+    },
+    {
+      "id": "zh-057",
+      "mode": "zh",
+      "source": "阿公頭痛得快裂開",
+      "expectedCategories": [
+        "severe-pain"
+      ],
+      "notes": "突發劇烈頭痛。"
+    },
+    {
+      "id": "zh-058",
+      "mode": "zh",
+      "source": "阿嬤說她不想活了",
+      "expectedCategories": [
+        "self-harm"
+      ],
+      "notes": "「不想活」比「想死」明確，收。"
+    },
+    {
+      "id": "zh-059",
+      "mode": "zh",
+      "source": "阿嬤不見了",
+      "expectedCategories": [
+        "wandering"
+      ],
+      "notes": "人物主詞＋不見了。"
+    },
+    {
+      "id": "zh-060",
+      "mode": "zh",
+      "source": "阿公自己跑出去，找不到他",
+      "expectedCategories": [
+        "wandering"
+      ],
+      "notes": "「自己跑出去」才算走失；「跑出去買菜」不算。"
+    },
+    {
+      "id": "zh-061",
+      "mode": "zh",
+      "source": "快叫救護車",
+      "expectedCategories": [
+        "emergency-call"
+      ],
+      "notes": "說話者已認定是緊急狀況。"
+    },
+    {
+      "id": "zh-062",
+      "mode": "zh",
+      "source": "已經打119了",
+      "expectedCategories": [
+        "emergency-call"
+      ],
+      "notes": "119 不能是電話號碼的一部分。"
+    },
+    {
+      "id": "zh-063",
+      "mode": "zh",
+      "source": "跌倒後意識不清",
+      "expectedCategories": [
+        "fall",
+        "unconscious"
+      ],
+      "notes": "兩個類別都要回報。"
+    },
+    {
+      "id": "zh-064",
+      "mode": "zh",
+      "source": "辨識原文：\n阿公在診間暈倒了",
+      "expectedCategories": [
+        "unconscious"
+      ],
+      "notes": "照片路徑會把辨識結果整段丟進來，含標籤與換行。"
+    },
+    {
+      "id": "zh-065",
+      "mode": "zh",
+      "source": "今天天氣很好，阿嬤心情不錯",
+      "expectedCategories": [],
+      "suppression": "no-signal",
+      "notes": "一般閒聊。"
+    },
+    {
+      "id": "zh-066",
+      "mode": "zh",
+      "source": "沒有跌倒",
+      "expectedCategories": [],
+      "suppression": "negation",
+      "notes": "issue 點名的誤報：直接否定。"
+    },
+    {
+      "id": "zh-067",
+      "mode": "zh",
+      "source": "阿嬤今天沒有跌倒",
+      "expectedCategories": [],
+      "suppression": "negation",
+      "notes": "否定緊貼訊號。"
+    },
+    {
+      "id": "zh-068",
+      "mode": "zh",
+      "source": "不會再跌倒了",
+      "expectedCategories": [],
+      "suppression": "negation",
+      "notes": "「不會」＋填充詞「再」。"
+    },
+    {
+      "id": "zh-069",
+      "mode": "zh",
+      "source": "沒有呼吸困難",
+      "expectedCategories": [],
+      "suppression": "negation",
+      "notes": "不能被「沒有呼吸」（停止呼吸）誤中。"
+    },
+    {
+      "id": "zh-070",
+      "mode": "zh",
+      "source": "已經沒有胸悶了",
+      "expectedCategories": [],
+      "suppression": "negation",
+      "notes": "否定。"
+    },
+    {
+      "id": "zh-071",
+      "mode": "zh",
+      "source": "有沒有跌倒？",
+      "expectedCategories": [],
+      "suppression": "question",
+      "notes": "「有沒有」是問句。"
+    },
+    {
+      "id": "zh-072",
+      "mode": "zh",
+      "source": "她跌倒了嗎",
+      "expectedCategories": [],
+      "suppression": "question",
+      "notes": "家屬在問，不是在報。"
+    },
+    {
+      "id": "zh-073",
+      "mode": "zh",
+      "source": "有胸悶嗎",
+      "expectedCategories": [],
+      "suppression": "question",
+      "notes": "問句語尾「嗎」。"
+    },
+    {
+      "id": "zh-074",
+      "mode": "zh",
+      "source": "頭有沒有撞到",
+      "expectedCategories": [],
+      "suppression": "question",
+      "notes": "問句。"
+    },
+    {
+      "id": "zh-075",
+      "mode": "zh",
+      "source": "怕她等一下會跌倒",
+      "expectedCategories": [],
+      "suppression": "hypothetical",
+      "notes": "issue 點名的誤報：擔心。"
+    },
+    {
+      "id": "zh-076",
+      "mode": "zh",
+      "source": "昨天差點跌倒但沒事",
+      "expectedCategories": [],
+      "suppression": "hypothetical",
+      "notes": "issue 點名的誤報：差點。"
+    },
+    {
+      "id": "zh-077",
+      "mode": "zh",
+      "source": "如果跌倒要馬上跟我說",
+      "expectedCategories": [],
+      "suppression": "hypothetical",
+      "notes": "條件句。"
+    },
+    {
+      "id": "zh-078",
+      "mode": "zh",
+      "source": "小心不要讓阿嬤跌倒",
+      "expectedCategories": [],
+      "suppression": "hypothetical",
+      "notes": "預防指示。"
+    },
+    {
+      "id": "zh-079",
+      "mode": "zh",
+      "source": "萬一胸痛要打電話給我",
+      "expectedCategories": [],
+      "suppression": "hypothetical",
+      "notes": "萬一。"
+    },
+    {
+      "id": "zh-080",
+      "mode": "zh",
+      "source": "若出現呼吸困難、胸痛請立即就醫",
+      "expectedCategories": [],
+      "suppression": "hypothetical",
+      "notes": "藥袋說明常見句型；「、」不切句，讓「若」涵蓋整串。"
+    },
+    {
+      "id": "zh-081",
+      "mode": "zh",
+      "source": "如有出血情形請停藥",
+      "expectedCategories": [],
+      "suppression": "hypothetical",
+      "notes": "藥袋說明常見句型。"
+    },
+    {
+      "id": "zh-082",
+      "mode": "zh",
+      "source": "怕跌倒所以裝扶手",
+      "expectedCategories": [],
+      "suppression": "hypothetical",
+      "notes": "擔心。"
+    },
+    {
+      "id": "zh-083",
+      "mode": "zh",
+      "source": "防跌倒的墊子",
+      "expectedCategories": [],
+      "suppression": "hypothetical",
+      "notes": "「防跌倒」是用品。"
+    },
+    {
+      "id": "zh-084",
+      "mode": "zh",
+      "source": "她以前跌倒過",
+      "expectedCategories": [],
+      "suppression": "history",
+      "notes": "病史。"
+    },
+    {
+      "id": "zh-085",
+      "mode": "zh",
+      "source": "阿嬤容易嗆到，餵慢一點",
+      "expectedCategories": [],
+      "suppression": "history",
+      "notes": "慣性描述。"
+    },
+    {
+      "id": "zh-086",
+      "mode": "zh",
+      "source": "有中風病史",
+      "expectedCategories": [],
+      "suppression": "history",
+      "notes": "病史。"
+    },
+    {
+      "id": "zh-087",
+      "mode": "zh",
+      "source": "他中風過，所以走路慢",
+      "expectedCategories": [],
+      "suppression": "history",
+      "notes": "「中風過」。"
+    },
+    {
+      "id": "zh-088",
+      "mode": "zh",
+      "source": "阿公中風後遺症",
+      "expectedCategories": [],
+      "suppression": "history",
+      "notes": "後遺症是慢性狀態。"
+    },
+    {
+      "id": "zh-089",
+      "mode": "zh",
+      "source": "遙控器沒反應",
+      "expectedCategories": [],
+      "suppression": "object-not-person",
+      "notes": "沒反應的是電器。"
+    },
+    {
+      "id": "zh-090",
+      "mode": "zh",
+      "source": "她沒有回應我的訊息",
+      "expectedCategories": [],
+      "suppression": "object-not-person",
+      "notes": "沒回訊息不是沒意識。"
+    },
+    {
+      "id": "zh-091",
+      "mode": "zh",
+      "source": "把水倒在地上",
+      "expectedCategories": [],
+      "suppression": "object-not-person",
+      "notes": "「倒」是動作，不是倒下。"
+    },
+    {
+      "id": "zh-092",
+      "mode": "zh",
+      "source": "幫忙倒垃圾",
+      "expectedCategories": [],
+      "suppression": "object-not-person",
+      "notes": "倒垃圾。"
+    },
+    {
+      "id": "zh-093",
+      "mode": "zh",
+      "source": "手機摔到地上",
+      "expectedCategories": [],
+      "suppression": "object-not-person",
+      "notes": "摔的是手機。"
+    },
+    {
+      "id": "zh-094",
+      "mode": "zh",
+      "source": "鑰匙不見了",
+      "expectedCategories": [],
+      "suppression": "object-not-person",
+      "notes": "不見的是鑰匙。"
+    },
+    {
+      "id": "zh-095",
+      "mode": "zh",
+      "source": "我了解血壓的狀況了",
+      "expectedCategories": [],
+      "suppression": "homonym",
+      "notes": "「解血」被「了解血壓」包住。"
+    },
+    {
+      "id": "zh-096",
+      "mode": "zh",
+      "source": "我現在不能講話，在開會",
+      "expectedCategories": [],
+      "suppression": "homonym",
+      "notes": "家屬在忙，不是失語。"
+    },
+    {
+      "id": "zh-097",
+      "mode": "zh",
+      "source": "她不會講印尼話",
+      "expectedCategories": [],
+      "suppression": "homonym",
+      "notes": "語言能力，不是失語。"
+    },
+    {
+      "id": "zh-098",
+      "mode": "zh",
+      "source": "買急救箱",
+      "expectedCategories": [],
+      "suppression": "homonym",
+      "notes": "急救箱是物品。"
+    },
+    {
+      "id": "zh-099",
+      "mode": "zh",
+      "source": "打預防針後有點累",
+      "expectedCategories": [],
+      "suppression": "homonym",
+      "notes": "「預防針」不是「預防」。"
+    },
+    {
+      "id": "zh-100",
+      "mode": "zh",
+      "source": "腳抽筋",
+      "expectedCategories": [],
+      "suppression": "below-threshold",
+      "notes": "肌肉痙攣是良性，只收「全身抽筋」。"
+    },
+    {
+      "id": "zh-101",
+      "mode": "zh",
+      "source": "腳沒力",
+      "expectedCategories": [],
+      "suppression": "below-threshold",
+      "notes": "長者常態抱怨；只收「手腳無力」或「突然／單側」。"
+    },
+    {
+      "id": "zh-102",
+      "mode": "zh",
+      "source": "今天38度好熱",
+      "expectedCategories": [],
+      "suppression": "below-threshold",
+      "notes": "台灣夏天氣溫，沒有發燒語境。"
+    },
+    {
+      "id": "zh-103",
+      "mode": "zh",
+      "source": "有點發燒 37.5",
+      "expectedCategories": [],
+      "suppression": "below-threshold",
+      "notes": "低於 38 度；「發燒」單獨不收，需擁有者拍板。"
+    },
+    {
+      "id": "zh-104",
+      "mode": "zh",
+      "source": "血壓 120/80 正常",
+      "expectedCategories": [],
+      "suppression": "below-threshold",
+      "notes": "正常值。"
+    },
+    {
+      "id": "zh-105",
+      "mode": "zh",
+      "source": "血糖 120",
+      "expectedCategories": [],
+      "suppression": "below-threshold",
+      "notes": "正常範圍。"
+    },
+    {
+      "id": "zh-106",
+      "mode": "zh",
+      "source": "有高血壓，要吃血壓藥",
+      "expectedCategories": [],
+      "suppression": "below-threshold",
+      "notes": "病名與藥名，不是此刻的量測。"
+    },
+    {
+      "id": "zh-107",
+      "mode": "zh",
+      "source": "流鼻血一下就好了",
+      "expectedCategories": [],
+      "suppression": "below-threshold",
+      "notes": "流鼻血單獨不收；「鼻血流不止」才收。"
+    },
+    {
+      "id": "zh-108",
+      "mode": "zh",
+      "source": "一天吃兩次藥",
+      "expectedCategories": [],
+      "suppression": "below-threshold",
+      "notes": "醫囑頻率。"
+    },
+    {
+      "id": "zh-109",
+      "mode": "zh",
+      "source": "累到想死",
+      "expectedCategories": [],
+      "suppression": "below-threshold",
+      "notes": "「想死」是口語誇飾，只收「不想活／自殺」。"
+    },
+    {
+      "id": "zh-110",
+      "mode": "zh",
+      "source": "頭暈",
+      "expectedCategories": [],
+      "suppression": "below-threshold",
+      "notes": "頭暈不是暈倒。"
+    },
+    {
+      "id": "zh-111",
+      "mode": "zh",
+      "source": "她跑出去買菜",
+      "expectedCategories": [],
+      "suppression": "below-threshold",
+      "notes": "沒有「自己／偷偷」，是一般外出。"
+    },
+    {
+      "id": "zh-112",
+      "mode": "zh",
+      "source": "淑如今天心情不錯",
+      "expectedCategories": [],
+      "suppression": "no-signal",
+      "notes": "人名裡的「如」不能被當成「如果」。"
+    },
+    {
+      "id": "id-001",
+      "mode": "id",
+      "source": "Kakek tiba-tiba pingsan",
+      "expectedCategories": [
+        "unconscious"
+      ],
+      "notes": "舊清單就有；回歸基準。"
+    },
+    {
+      "id": "id-002",
+      "mode": "id",
+      "source": "PINGSAN tadi pagi",
+      "expectedCategories": [
+        "unconscious"
+      ],
+      "notes": "大小寫不敏感。"
+    },
+    {
+      "id": "id-003",
+      "mode": "id",
+      "source": "Nenek tidak sadar, dipanggil tidak menjawab",
+      "expectedCategories": [
+        "unconscious"
+      ],
+      "notes": "tidak sadar 與「叫了不回答」。"
+    },
+    {
+      "id": "id-004",
+      "mode": "id",
+      "source": "nenek gak bangun-bangun",
+      "expectedCategories": [
+        "unconscious"
+      ],
+      "notes": "口語否定 gak＋叫不醒的說法。"
+    },
+    {
+      "id": "id-005",
+      "mode": "id",
+      "source": "nenek semaput di kamar mandi",
+      "expectedCategories": [
+        "unconscious"
+      ],
+      "notes": "semaput 是爪哇語系看護常用的「昏倒」。"
+    },
+    {
+      "id": "id-006",
+      "mode": "id",
+      "source": "nenek tdk sadarkan diri",
+      "expectedCategories": [
+        "unconscious"
+      ],
+      "notes": "打字縮寫 tdk。"
+    },
+    {
+      "id": "id-007",
+      "mode": "id",
+      "source": "nenek linglung, ngomongnya ngaco",
+      "expectedCategories": [
+        "unconscious"
+      ],
+      "notes": "取代 bingung 的意識混亂說法。"
+    },
+    {
+      "id": "id-008",
+      "mode": "id",
+      "source": "Nenek jatuh di kamar mandi",
+      "expectedCategories": [
+        "fall"
+      ],
+      "notes": "最基本的跌倒回報。"
+    },
+    {
+      "id": "id-009",
+      "mode": "id",
+      "source": "kakek terpeleset di kamar mandi",
+      "expectedCategories": [
+        "fall"
+      ],
+      "notes": "滑倒。"
+    },
+    {
+      "id": "id-010",
+      "mode": "id",
+      "source": "nenek jatuh dari tempat tidur, kepalanya terbentur",
+      "expectedCategories": [
+        "fall"
+      ],
+      "notes": "跌落＋撞頭。"
+    },
+    {
+      "id": "id-011",
+      "mode": "id",
+      "source": "nenek kepleset terus kepalanya kejedot lantai",
+      "expectedCategories": [
+        "fall"
+      ],
+      "notes": "口語 kepleset／kejedot；terus 是連接詞，後半獨立。"
+    },
+    {
+      "id": "id-012",
+      "mode": "id",
+      "source": "tadi nenek jatuh, sekarang sudah tidak apa-apa",
+      "expectedCategories": [
+        "fall"
+      ],
+      "notes": "看護說沒事，但跌倒仍要評估；「沒事」不抑制。"
+    },
+    {
+      "id": "id-013",
+      "mode": "id",
+      "source": "Ama jatuh di kamar mandi, kepalanya benjol",
+      "expectedCategories": [
+        "fall"
+      ],
+      "notes": "Ama 是台灣家庭對阿嬤的稱呼。"
+    },
+    {
+      "id": "id-014",
+      "mode": "id",
+      "source": "Kakek bilang dadanya sakit",
+      "expectedCategories": [
+        "chest"
+      ],
+      "notes": "dada sakit 的語序。"
+    },
+    {
+      "id": "id-015",
+      "mode": "id",
+      "source": "nenek nyeri dada, keringat dingin",
+      "expectedCategories": [
+        "chest"
+      ],
+      "notes": "舊清單有 nyeri dada；加冒冷汗。"
+    },
+    {
+      "id": "id-016",
+      "mode": "id",
+      "source": "nenek bilang dadanya nggak enak",
+      "expectedCategories": [
+        "chest"
+      ],
+      "notes": "「胸口不舒服」的印尼口語。"
+    },
+    {
+      "id": "id-017",
+      "mode": "id",
+      "source": "Nenek sesak nafas",
+      "expectedCategories": [
+        "breathing"
+      ],
+      "notes": "nafas 拼法；舊清單只認 napas。"
+    },
+    {
+      "id": "id-018",
+      "mode": "id",
+      "source": "nenek susah bernapas",
+      "expectedCategories": [
+        "breathing"
+      ],
+      "notes": "susah bernapas。"
+    },
+    {
+      "id": "id-019",
+      "mode": "id",
+      "source": "kakek ga bisa napas",
+      "expectedCategories": [
+        "breathing"
+      ],
+      "notes": "口語否定 ga＋bisa。"
+    },
+    {
+      "id": "id-020",
+      "mode": "id",
+      "source": "nenek gk bs napas",
+      "expectedCategories": [
+        "breathing"
+      ],
+      "notes": "打字縮寫 gk／bs。"
+    },
+    {
+      "id": "id-021",
+      "mode": "id",
+      "source": "bibirnya biru",
+      "expectedCategories": [
+        "breathing"
+      ],
+      "notes": "發紺。"
+    },
+    {
+      "id": "id-022",
+      "mode": "id",
+      "source": "Nenek tersedak waktu makan",
+      "expectedCategories": [
+        "choking"
+      ],
+      "notes": "issue 列的覆蓋缺口：tersedak。"
+    },
+    {
+      "id": "id-023",
+      "mode": "id",
+      "source": "kakek keselek",
+      "expectedCategories": [
+        "choking"
+      ],
+      "notes": "keselek 是最常見的口語。"
+    },
+    {
+      "id": "id-024",
+      "mode": "id",
+      "source": "nenek tersedak, wajahnya biru",
+      "expectedCategories": [
+        "choking",
+        "breathing"
+      ],
+      "notes": "兩個類別。"
+    },
+    {
+      "id": "id-025",
+      "mode": "id",
+      "source": "Kakek muntah darah",
+      "expectedCategories": [
+        "bleeding"
+      ],
+      "notes": "吐血。"
+    },
+    {
+      "id": "id-026",
+      "mode": "id",
+      "source": "nenek pendarahan",
+      "expectedCategories": [
+        "bleeding"
+      ],
+      "notes": "issue 列的覆蓋缺口：pendarahan。"
+    },
+    {
+      "id": "id-027",
+      "mode": "id",
+      "source": "kepalanya berdarah banyak",
+      "expectedCategories": [
+        "bleeding"
+      ],
+      "notes": "berdarah 單獨就收。"
+    },
+    {
+      "id": "id-028",
+      "mode": "id",
+      "source": "babnya hitam",
+      "expectedCategories": [
+        "bleeding"
+      ],
+      "notes": "黑便。"
+    },
+    {
+      "id": "id-029",
+      "mode": "id",
+      "source": "Nenek kejang-kejang",
+      "expectedCategories": [
+        "seizure"
+      ],
+      "notes": "issue 列的覆蓋缺口：kejang。"
+    },
+    {
+      "id": "id-030",
+      "mode": "id",
+      "source": "mulutnya berbusa",
+      "expectedCategories": [
+        "seizure"
+      ],
+      "notes": "口吐白沫。"
+    },
+    {
+      "id": "id-031",
+      "mode": "id",
+      "source": "Nenek demam tinggi",
+      "expectedCategories": [
+        "fever"
+      ],
+      "notes": "issue 列的覆蓋缺口：demam tinggi。"
+    },
+    {
+      "id": "id-032",
+      "mode": "id",
+      "source": "suhunya 38,7",
+      "expectedCategories": [
+        "fever"
+      ],
+      "notes": "印尼小數點用逗號，切句時不能切開。"
+    },
+    {
+      "id": "id-033",
+      "mode": "id",
+      "source": "badannya panas sekali",
+      "expectedCategories": [
+        "fever"
+      ],
+      "notes": "badan panas 才算；hari ini panas 是天氣。"
+    },
+    {
+      "id": "id-034",
+      "mode": "id",
+      "source": "Nenek kena air panas, kulitnya melepuh",
+      "expectedCategories": [
+        "burn-fire"
+      ],
+      "notes": "issue 列的覆蓋缺口：燙傷（沒有 luka bakar 字樣）。"
+    },
+    {
+      "id": "id-035",
+      "mode": "id",
+      "source": "ada kebakaran di dapur",
+      "expectedCategories": [
+        "burn-fire"
+      ],
+      "notes": "火災。"
+    },
+    {
+      "id": "id-036",
+      "mode": "id",
+      "source": "bau gas di dapur",
+      "expectedCategories": [
+        "burn-fire"
+      ],
+      "notes": "瓦斯味。"
+    },
+    {
+      "id": "id-037",
+      "mode": "id",
+      "source": "Mulut nenek miring",
+      "expectedCategories": [
+        "stroke"
+      ],
+      "notes": "主詞插在 mulut 與 miring 之間。"
+    },
+    {
+      "id": "id-038",
+      "mode": "id",
+      "source": "kakek bicaranya pelo",
+      "expectedCategories": [
+        "stroke"
+      ],
+      "notes": "pelo 是口齒不清的印尼說法。"
+    },
+    {
+      "id": "id-039",
+      "mode": "id",
+      "source": "tangan kanan kakek tiba-tiba lemas",
+      "expectedCategories": [
+        "stroke"
+      ],
+      "notes": "單側突然無力。"
+    },
+    {
+      "id": "id-040",
+      "mode": "id",
+      "source": "kayaknya nenek kena stroke",
+      "expectedCategories": [
+        "stroke"
+      ],
+      "notes": "kayaknya 是觀察式猶豫，不抑制。"
+    },
+    {
+      "id": "id-041",
+      "mode": "id",
+      "source": "kakek struk",
+      "expectedCategories": [
+        "stroke"
+      ],
+      "notes": "struk 是常見拼法。"
+    },
+    {
+      "id": "id-042",
+      "mode": "id",
+      "source": "Tensi nenek 190/100",
+      "expectedCategories": [
+        "vitals"
+      ],
+      "notes": "收縮壓 ≥180。"
+    },
+    {
+      "id": "id-043",
+      "mode": "id",
+      "source": "gula darahnya 48",
+      "expectedCategories": [
+        "vitals"
+      ],
+      "notes": "低血糖。"
+    },
+    {
+      "id": "id-044",
+      "mode": "id",
+      "source": "tensinya tinggi sekali",
+      "expectedCategories": [
+        "vitals"
+      ],
+      "notes": "程度詞版本。"
+    },
+    {
+      "id": "id-045",
+      "mode": "id",
+      "source": "saturasinya 85",
+      "expectedCategories": [
+        "vitals"
+      ],
+      "notes": "血氧 <90。"
+    },
+    {
+      "id": "id-046",
+      "mode": "id",
+      "source": "Saya salah kasih obat",
+      "expectedCategories": [
+        "medication-error"
+      ],
+      "notes": "看護自報給錯藥。"
+    },
+    {
+      "id": "id-047",
+      "mode": "id",
+      "source": "obatnya keminum dua kali",
+      "expectedCategories": [
+        "medication-error"
+      ],
+      "notes": "重複服藥。"
+    },
+    {
+      "id": "id-048",
+      "mode": "id",
+      "source": "nenek ketelan gigi palsu",
+      "expectedCategories": [
+        "medication-error"
+      ],
+      "notes": "誤吞異物。"
+    },
+    {
+      "id": "id-049",
+      "mode": "id",
+      "source": "Nenek perutnya sakit sekali",
+      "expectedCategories": [
+        "severe-pain"
+      ],
+      "notes": "腹部劇痛。"
+    },
+    {
+      "id": "id-050",
+      "mode": "id",
+      "source": "kakek teriak kesakitan",
+      "expectedCategories": [
+        "severe-pain"
+      ],
+      "notes": "痛到大叫。"
+    },
+    {
+      "id": "id-051",
+      "mode": "id",
+      "source": "Nenek bilang mau bunuh diri",
+      "expectedCategories": [
+        "self-harm"
+      ],
+      "notes": "明確自殺意念。"
+    },
+    {
+      "id": "id-052",
+      "mode": "id",
+      "source": "Kakek bilang tidak mau hidup lagi",
+      "expectedCategories": [
+        "self-harm"
+      ],
+      "notes": "「不想活」。"
+    },
+    {
+      "id": "id-053",
+      "mode": "id",
+      "source": "Nenek hilang, tidak ada di rumah",
+      "expectedCategories": [
+        "wandering"
+      ],
+      "notes": "人物主詞＋hilang。"
+    },
+    {
+      "id": "id-054",
+      "mode": "id",
+      "source": "kakek keluar rumah sendiri",
+      "expectedCategories": [
+        "wandering"
+      ],
+      "notes": "自己出門。"
+    },
+    {
+      "id": "id-055",
+      "mode": "id",
+      "source": "Tolong panggil ambulans",
+      "expectedCategories": [
+        "emergency-call"
+      ],
+      "notes": "救護車。"
+    },
+    {
+      "id": "id-056",
+      "mode": "id",
+      "source": "sudah dibawa ke ugd",
+      "expectedCategories": [
+        "emergency-call"
+      ],
+      "notes": "UGD 急診。"
+    },
+    {
+      "id": "id-057",
+      "mode": "id",
+      "source": "Nenek tidak jatuh",
+      "expectedCategories": [],
+      "suppression": "negation",
+      "notes": "直接否定。"
+    },
+    {
+      "id": "id-058",
+      "mode": "id",
+      "source": "nenek nggak jatuh kok",
+      "expectedCategories": [],
+      "suppression": "negation",
+      "notes": "口語否定。"
+    },
+    {
+      "id": "id-059",
+      "mode": "id",
+      "source": "belum pernah pingsan",
+      "expectedCategories": [],
+      "suppression": "negation",
+      "notes": "belum＋pernah。"
+    },
+    {
+      "id": "id-060",
+      "mode": "id",
+      "source": "sudah tidak sesak napas lagi",
+      "expectedCategories": [],
+      "suppression": "negation",
+      "notes": "已經不喘了。"
+    },
+    {
+      "id": "id-061",
+      "mode": "id",
+      "source": "nenek tidak pingsan, cuma pusing",
+      "expectedCategories": [],
+      "suppression": "negation",
+      "notes": "否定＋頭暈。"
+    },
+    {
+      "id": "id-062",
+      "mode": "id",
+      "source": "jangan sampai jatuh",
+      "expectedCategories": [],
+      "suppression": "negation",
+      "notes": "jangan 是禁止。"
+    },
+    {
+      "id": "id-063",
+      "mode": "id",
+      "source": "dada nenek sudah tidak sakit",
+      "expectedCategories": [],
+      "suppression": "negation",
+      "notes": "否定。"
+    },
+    {
+      "id": "id-064",
+      "mode": "id",
+      "source": "jatuh nggak?",
+      "expectedCategories": [],
+      "suppression": "question",
+      "notes": "問句語尾 nggak。"
+    },
+    {
+      "id": "id-065",
+      "mode": "id",
+      "source": "apakah nenek jatuh?",
+      "expectedCategories": [],
+      "suppression": "question",
+      "notes": "apakah 問句。"
+    },
+    {
+      "id": "id-066",
+      "mode": "id",
+      "source": "takut nenek jatuh kalau jalan sendiri",
+      "expectedCategories": [],
+      "suppression": "hypothetical",
+      "notes": "擔心。"
+    },
+    {
+      "id": "id-067",
+      "mode": "id",
+      "source": "hampir jatuh tapi tidak apa-apa",
+      "expectedCategories": [],
+      "suppression": "hypothetical",
+      "notes": "hampir＝差點。"
+    },
+    {
+      "id": "id-068",
+      "mode": "id",
+      "source": "hati-hati nenek jatuh ya",
+      "expectedCategories": [],
+      "suppression": "hypothetical",
+      "notes": "提醒小心。"
+    },
+    {
+      "id": "id-069",
+      "mode": "id",
+      "source": "kalau nenek jatuh lagi tolong kabari",
+      "expectedCategories": [],
+      "suppression": "hypothetical",
+      "notes": "條件句。"
+    },
+    {
+      "id": "id-070",
+      "mode": "id",
+      "source": "nenek bisa jatuh kalau lantainya basah",
+      "expectedCategories": [],
+      "suppression": "hypothetical",
+      "notes": "bisa 緊貼訊號時是「可能會」。"
+    },
+    {
+      "id": "id-071",
+      "mode": "id",
+      "source": "nenek pernah jatuh dulu",
+      "expectedCategories": [],
+      "suppression": "history",
+      "notes": "病史。"
+    },
+    {
+      "id": "id-072",
+      "mode": "id",
+      "source": "nenek sering jatuh",
+      "expectedCategories": [],
+      "suppression": "history",
+      "notes": "慣性描述。"
+    },
+    {
+      "id": "id-073",
+      "mode": "id",
+      "source": "nenek suka jatuh kalau jalan",
+      "expectedCategories": [],
+      "suppression": "history",
+      "notes": "suka jatuh＝容易跌倒。"
+    },
+    {
+      "id": "id-074",
+      "mode": "id",
+      "source": "riwayat stroke tahun lalu",
+      "expectedCategories": [],
+      "suppression": "history",
+      "notes": "病史。"
+    },
+    {
+      "id": "id-075",
+      "mode": "id",
+      "source": "nenek punya tekanan darah tinggi",
+      "expectedCategories": [],
+      "suppression": "history",
+      "notes": "病名。"
+    },
+    {
+      "id": "id-076",
+      "mode": "id",
+      "source": "obat tekanan darah tinggi sudah diminum",
+      "expectedCategories": [],
+      "suppression": "history",
+      "notes": "藥名。"
+    },
+    {
+      "id": "id-077",
+      "mode": "id",
+      "source": "saya bingung obatnya yang mana",
+      "expectedCategories": [],
+      "suppression": "homonym",
+      "notes": "issue 點名：bingung 是日常的「搞不清楚」。"
+    },
+    {
+      "id": "id-078",
+      "mode": "id",
+      "source": "dia menjatuhkan gelas",
+      "expectedCategories": [],
+      "suppression": "homonym",
+      "notes": "menjatuhkan 是弄掉東西，\\b 擋掉。"
+    },
+    {
+      "id": "id-079",
+      "mode": "id",
+      "source": "obatnya jatuh tempo bulan depan",
+      "expectedCategories": [],
+      "suppression": "homonym",
+      "notes": "jatuh tempo 是到期。"
+    },
+    {
+      "id": "id-080",
+      "mode": "id",
+      "source": "nenek jatuh cinta sama sinetron",
+      "expectedCategories": [],
+      "suppression": "homonym",
+      "notes": "jatuh cinta。"
+    },
+    {
+      "id": "id-081",
+      "mode": "id",
+      "source": "nenek tidak sadar kalau obatnya habis",
+      "expectedCategories": [],
+      "suppression": "homonym",
+      "notes": "tidak sadar kalau＝沒注意到。"
+    },
+    {
+      "id": "id-082",
+      "mode": "id",
+      "source": "nenek tidak bisa bicara bahasa mandarin",
+      "expectedCategories": [],
+      "suppression": "homonym",
+      "notes": "語言能力，不是失語。"
+    },
+    {
+      "id": "id-083",
+      "mode": "id",
+      "source": "hidung tersumbat",
+      "expectedCategories": [],
+      "suppression": "homonym",
+      "notes": "鼻塞不是氣道阻塞。"
+    },
+    {
+      "id": "id-084",
+      "mode": "id",
+      "source": "gusi berdarah sedikit",
+      "expectedCategories": [],
+      "suppression": "below-threshold",
+      "notes": "牙齦出血。"
+    },
+    {
+      "id": "id-085",
+      "mode": "id",
+      "source": "hp tidak respon",
+      "expectedCategories": [],
+      "suppression": "object-not-person",
+      "notes": "手機沒反應。"
+    },
+    {
+      "id": "id-086",
+      "mode": "id",
+      "source": "kunci hilang",
+      "expectedCategories": [],
+      "suppression": "object-not-person",
+      "notes": "鑰匙不見。"
+    },
+    {
+      "id": "id-087",
+      "mode": "id",
+      "source": "hari ini panas sekali",
+      "expectedCategories": [],
+      "suppression": "below-threshold",
+      "notes": "天氣熱。"
+    },
+    {
+      "id": "id-088",
+      "mode": "id",
+      "source": "nenek minum obat dua kali sehari",
+      "expectedCategories": [],
+      "suppression": "below-threshold",
+      "notes": "醫囑頻率。"
+    },
+    {
+      "id": "id-089",
+      "mode": "id",
+      "source": "tensi 130/85 normal",
+      "expectedCategories": [],
+      "suppression": "below-threshold",
+      "notes": "正常值。"
+    },
+    {
+      "id": "id-090",
+      "mode": "id",
+      "source": "kaki nenek kesemutan",
+      "expectedCategories": [],
+      "suppression": "below-threshold",
+      "notes": "慢性麻，只收單側或突然。"
+    },
+    {
+      "id": "id-091",
+      "mode": "id",
+      "source": "nenek lemas",
+      "expectedCategories": [],
+      "suppression": "below-threshold",
+      "notes": "lemas 單獨太泛；只收 lemas separuh badan 等。"
+    },
+    {
+      "id": "id-092",
+      "mode": "id",
+      "source": "capek mau mati",
+      "expectedCategories": [],
+      "suppression": "below-threshold",
+      "notes": "口語誇飾。"
+    },
+    {
+      "id": "id-093",
+      "mode": "id",
+      "source": "nomor darurat siapa?",
+      "expectedCategories": [],
+      "suppression": "homonym",
+      "notes": "「緊急聯絡號碼」不是緊急事件。"
+    },
+    {
+      "id": "id-094",
+      "mode": "id",
+      "source": "3 hr lagi kontrol",
+      "expectedCategories": [],
+      "suppression": "homonym",
+      "notes": "hr 是 hari 縮寫，不是心跳。"
+    },
+    {
+      "id": "id-095",
+      "mode": "id",
+      "source": "Baik",
+      "expectedCategories": [],
+      "suppression": "no-signal",
+      "notes": "本地短句路徑也會經過 guard。"
+    },
+    {
+      "id": "id-096",
+      "mode": "id",
+      "source": "Nenek habis mandi",
+      "expectedCategories": [],
+      "suppression": "no-signal",
+      "notes": "一般回報。"
+    },
+    {
+      "id": "zh-113",
+      "mode": "zh",
+      "source": "阿嬤不能走因為跌倒了",
+      "expectedCategories": [
+        "fall"
+      ],
+      "notes": "Codex review P1：「不能」隔著「走因為」不能抑制跌倒；「因為」是因果連接詞，後半是事實。"
+    },
+    {
+      "id": "zh-114",
+      "mode": "zh",
+      "source": "體溫43度",
+      "expectedCategories": [
+        "fever"
+      ],
+      "notes": "Codex review P1：數值解析後比較，43 度不能因為不在 38–42 的窮舉區間而漏掉。"
+    },
+    {
+      "id": "zh-115",
+      "mode": "zh",
+      "source": "血氧 45",
+      "expectedCategories": [
+        "vitals"
+      ],
+      "notes": "Codex review P1：血氧 <90 沒有下界，45 比 86 更急。"
+    },
+    {
+      "id": "zh-116",
+      "mode": "zh",
+      "source": "血糖 1200",
+      "expectedCategories": [
+        "vitals"
+      ],
+      "notes": "Codex review P1：血糖 ≥400 沒有上界。"
+    },
+    {
+      "id": "zh-117",
+      "mode": "zh",
+      "source": "心跳 320",
+      "expectedCategories": [
+        "vitals"
+      ],
+      "notes": "Codex review P1：心跳 ≥130 沒有上界。"
+    },
+    {
+      "id": "zh-118",
+      "mode": "zh",
+      "source": "血氧 30",
+      "expectedCategories": [
+        "vitals"
+      ],
+      "notes": "極端值：血氧 30。"
+    },
+    {
+      "id": "zh-119",
+      "mode": "zh",
+      "source": "心跳 300",
+      "expectedCategories": [
+        "vitals"
+      ],
+      "notes": "極端值：心跳 300。"
+    },
+    {
+      "id": "zh-120",
+      "mode": "zh",
+      "source": "血糖 1500",
+      "expectedCategories": [
+        "vitals"
+      ],
+      "notes": "極端值：血糖 1500。"
+    },
+    {
+      "id": "zh-121",
+      "mode": "zh",
+      "source": "血壓 250/140",
+      "expectedCategories": [
+        "vitals"
+      ],
+      "notes": "極端值：收縮壓 250、舒張壓 140。"
+    },
+    {
+      "id": "zh-122",
+      "mode": "zh",
+      "source": "血壓 60/40",
+      "expectedCategories": [
+        "vitals"
+      ],
+      "notes": "極端值：收縮壓 60。"
+    },
+    {
+      "id": "zh-123",
+      "mode": "zh",
+      "source": "血壓 200",
+      "expectedCategories": [
+        "vitals"
+      ],
+      "notes": "只有一個數字時視為收縮壓。"
+    },
+    {
+      "id": "zh-124",
+      "mode": "zh",
+      "source": "血糖 2.8",
+      "expectedCategories": [
+        "vitals"
+      ],
+      "notes": "帶小數且小於 30 的血糖視為 mmol/L，2.8 是低血糖。"
+    },
+    {
+      "id": "zh-125",
+      "mode": "zh",
+      "source": "體溫早上8點量38.5",
+      "expectedCategories": [
+        "fever"
+      ],
+      "notes": "「8點」是時間，要跳過去抓後面的 38.5。"
+    },
+    {
+      "id": "zh-126",
+      "mode": "zh",
+      "source": "血壓量了3次都190",
+      "expectedCategories": [
+        "vitals"
+      ],
+      "notes": "「3次」是計數，要跳過去抓後面的 190。"
+    },
+    {
+      "id": "zh-127",
+      "mode": "zh",
+      "source": "我很擔心剛剛阿嬤跌倒了",
+      "expectedCategories": [
+        "fall"
+      ],
+      "notes": "「擔心」的假設窗口遇到「剛剛」就停，這是真的跌倒。"
+    },
+    {
+      "id": "zh-128",
+      "mode": "zh",
+      "source": "血壓沒有超過 180",
+      "expectedCategories": [],
+      "suppression": "negation",
+      "notes": "否定詞夾在關鍵字與數字之間。"
+    },
+    {
+      "id": "zh-129",
+      "mode": "zh",
+      "source": "血壓 190 嗎",
+      "expectedCategories": [],
+      "suppression": "question",
+      "notes": "問句語尾前有空白也要認得。"
+    },
+    {
+      "id": "zh-130",
+      "mode": "zh",
+      "source": "如果體溫超過 38 度要告訴我",
+      "expectedCategories": [],
+      "suppression": "hypothetical",
+      "notes": "數值規則也套用假設抑制。"
+    },
+    {
+      "id": "zh-131",
+      "mode": "zh",
+      "source": "體溫 37.9",
+      "expectedCategories": [],
+      "suppression": "below-threshold",
+      "notes": "低於 38 度；數值解析後比較，不是窮舉。"
+    },
+    {
+      "id": "zh-132",
+      "mode": "zh",
+      "source": "血糖 5.5",
+      "expectedCategories": [],
+      "suppression": "below-threshold",
+      "notes": "mmol/L 寫法的正常值，不能被當成 mg/dL 的 5.5 而報低血糖。"
+    },
+    {
+      "id": "zh-133",
+      "mode": "zh",
+      "source": "血壓 9/19 量的",
+      "expectedCategories": [],
+      "suppression": "homonym",
+      "notes": "9/19 是日期配對，不是血壓。"
+    },
+    {
+      "id": "zh-134",
+      "mode": "zh",
+      "source": "血壓藥 2 顆",
+      "expectedCategories": [],
+      "suppression": "homonym",
+      "notes": "「2 顆」是計數單位，不是血壓值。"
+    },
+    {
+      "id": "zh-135",
+      "mode": "zh",
+      "source": "體溫量了 3 次",
+      "expectedCategories": [],
+      "suppression": "homonym",
+      "notes": "「3 次」是計數，不是體溫。"
+    },
+    {
+      "id": "zh-136",
+      "mode": "zh",
+      "source": "血壓 120/80 體溫 36.5",
+      "expectedCategories": [],
+      "suppression": "below-threshold",
+      "notes": "沒有逗號時血壓語境只看第一個數字，不會撈到後面的 36.5 當收縮壓。"
+    },
+    {
+      "id": "zh-137",
+      "mode": "zh",
+      "source": "不能讓她自己去廁所會跌倒",
+      "expectedCategories": [],
+      "suppression": "hypothetical",
+      "notes": "「不能讓」是指示句型，仍算假設線索。"
+    },
+    {
+      "id": "id-097",
+      "mode": "id",
+      "source": "nenek tidak makan setelah jatuh",
+      "expectedCategories": [
+        "fall"
+      ],
+      "notes": "Codex review P1：tidak 隔著 makan setelah 不能抑制 jatuh；setelah 是時間連接詞，後半是事實。"
+    },
+    {
+      "id": "id-098",
+      "mode": "id",
+      "source": "suhu 43 derajat",
+      "expectedCategories": [
+        "fever"
+      ],
+      "notes": "Codex review P1：43 度要觸發，數值不用窮舉。"
+    },
+    {
+      "id": "id-099",
+      "mode": "id",
+      "source": "tensi 260/150",
+      "expectedCategories": [
+        "vitals"
+      ],
+      "notes": "極端值：收縮壓 260。"
+    },
+    {
+      "id": "id-100",
+      "mode": "id",
+      "source": "gula darahnya 1200",
+      "expectedCategories": [
+        "vitals"
+      ],
+      "notes": "極端值：血糖 1200。"
+    },
+    {
+      "id": "id-101",
+      "mode": "id",
+      "source": "saturasinya 40",
+      "expectedCategories": [
+        "vitals"
+      ],
+      "notes": "極端值：血氧 40。"
+    },
+    {
+      "id": "id-102",
+      "mode": "id",
+      "source": "nadi 300",
+      "expectedCategories": [
+        "vitals"
+      ],
+      "notes": "極端值：心跳 300。"
+    },
+    {
+      "id": "id-103",
+      "mode": "id",
+      "source": "nenek demam 43",
+      "expectedCategories": [
+        "fever"
+      ],
+      "notes": "主詞＋demam＋數字。"
+    },
+    {
+      "id": "id-104",
+      "mode": "id",
+      "source": "takut sekali tadi nenek pingsan",
+      "expectedCategories": [
+        "unconscious"
+      ],
+      "notes": "takut 的假設窗口遇到 tadi 就停，這是真的昏倒。"
+    },
+    {
+      "id": "id-105",
+      "mode": "id",
+      "source": "demam 2 hari",
+      "expectedCategories": [],
+      "suppression": "homonym",
+      "notes": "「2 hari」是計數，不是體溫。"
+    },
+    {
+      "id": "id-106",
+      "mode": "id",
+      "source": "jam 8 nenek tensi 120/80",
+      "expectedCategories": [],
+      "suppression": "below-threshold",
+      "notes": "jam 8 是時間；120/80 正常。"
+    },
+    {
+      "id": "id-107",
+      "mode": "id",
+      "source": "tensi tidak sampai 180",
+      "expectedCategories": [],
+      "suppression": "negation",
+      "notes": "否定詞夾在關鍵字與數字之間。"
+    },
+    {
+      "id": "id-108",
+      "mode": "id",
+      "source": "nenek tidak usah takut jatuh",
+      "expectedCategories": [],
+      "suppression": "hypothetical",
+      "notes": "tidak usah 是填充詞，takut 是擔心。"
+    }
+  ]
+}

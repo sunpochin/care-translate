@@ -1,0 +1,102 @@
+<!--
+檔案用途：Issue #91 的操作手冊——建立 staging 專屬的 D1 資料庫與 KV namespace，並把驗證結果回填到 wrangler.jsonc。
+所在層：docs/ops，是給人（不是給 agent）照著跑的一次性建置步驟；跑完之後才會有後續的 wrangler.jsonc 修改 PR。
+主要關聯：wrangler.jsonc 的 env.staging、src/db/schema.sql、AGENTS.md 與 docs/payment/newebpay-prepaid.md 裡「staging 不得驗證資料變更」的禁令。
+-->
+
+# 讓 staging 有自己的 D1 與 KV（Issue #91）
+
+## 為什麼需要這份手冊
+
+建立 Cloudflare D1 與 KV namespace 需要帳號層級的 Cloudflare 權限，agent 沒有這個權限，也不應該取得（會需要一組能操作帳號資源的 API token）。這份手冊把 Issue #91 Scope 1-2 步要跑的指令寫清楚，跑完後把兩個 ID 交給 agent，由 agent 完成 Scope 3-6 剩下的部分（把 `wrangler.jsonc` 裡的 placeholder 換成真實 ID、解除 `AGENTS.md`／`TECHNICAL.md`／付款 runbook 裡的禁令）。
+
+`wrangler.jsonc.example` 的 `env.staging` 使用明顯打不通的 placeholder（`<YOUR_STAGING_D1_DATABASE_ID>`／`<YOUR_STAGING_KV_NAMESPACE_ID>`），不再是「跟正式環境共用同一個 ID」——這讓**之後任何一次** `wrangler deploy --env staging` 在你完成下面步驟並填入未進版控的 `wrangler.jsonc`（或 GitHub Secrets）之前直接失敗，不會有新的部署把資料悄悄寫進正式庫。
+
+## ⚠️ 立即行動：這份改動不會回頭處理「已經在跑」的既有 staging Worker
+
+把設定檔換成 placeholder，**不會**讓 Cloudflare 上已經部署好的 `indo-tw-translate-bot-staging` Worker 自動改用新設定或停止運作。Cloudflare 部署失敗時會繼續跑「上一次成功部署」的版本——如果舊版還綁著正式 D1／KV，在重新部署之前：
+
+- **現有的 staging bot（LINE 上那個測試帳號）目前打字、傳語音、傳照片，實際上可能仍在寫正式資料庫**。
+- 這段期間請避免主動在 staging bot 上操作（尤其是任何會扣量、加值或動帳本的動作）；如果不打算馬上跑完下面的步驟，建議先到 Cloudflare Dashboard 暫停該 staging Worker，或者把 staging LINE 官方帳號的 webhook 網址暫時關閉／改指到別處，直到你準備好完成下面步驟並重新部署。
+- 完成步驟 1-4、成功執行過一次 `wrangler deploy --env staging` 之後，這個殘留風險才會真正解除（因為那時候 Cloudflare 上跑的才是真正指向 staging 專屬 D1／KV 的版本）。
+
+跑這份手冊前，先確認 `wrangler whoami` 顯示的帳號有權限建立資源：
+
+```bash
+npx wrangler whoami
+```
+
+## 步驟 1：建立 staging 專屬的 D1 資料庫
+
+```bash
+npx wrangler d1 create indo-tw-bot-staging
+```
+
+指令會印出一段 `[[d1_databases]]`，裡面的 `database_id` 就是新的 staging D1 id——**跟 `wrangler.jsonc` 頂層（非 `env.staging`）的 `d1_databases[0].database_id` 不同**，也跟 `env.staging` 的 placeholder `<YOUR_STAGING_D1_DATABASE_ID>` 不同，先複製下來。
+
+## 步驟 2：初始化 schema
+
+`src/db/schema.sql` 可重複執行，直接對新的 staging D1 套用：
+
+```bash
+npx wrangler d1 execute indo-tw-bot-staging --remote --file=./src/db/schema.sql
+```
+
+跑完後確認四張核心表都存在，且 `products` 的三個用量包種子資料齊全：
+
+```bash
+npx wrangler d1 execute indo-tw-bot-staging --remote \
+  --command="SELECT name FROM sqlite_master WHERE type='table';"
+npx wrangler d1 execute indo-tw-bot-staging --remote \
+  --command="SELECT id, amount, units FROM products;"
+```
+
+## 步驟 3：建立 staging 專屬的 KV namespace
+
+```bash
+npx wrangler kv namespace create BOT_KV --env staging
+```
+
+指令會印出 `id`——**跟 `wrangler.jsonc` 頂層（非 `env.staging`）的 `kv_namespaces[0].id` 不同**，也跟 `env.staging` 的 placeholder `<YOUR_STAGING_KV_NAMESPACE_ID>` 不同，一樣複製下來。
+
+## 步驟 4：把兩個 ID 交給 agent
+
+把步驟 1 的 `database_id` 與步驟 3 的 KV `id` 貼給 agent（或直接開一個新的對話／comment），讓 agent 完成：
+
+1. 把 `wrangler.jsonc` 的 `env.staging.d1_databases[0].database_id`（目前是 placeholder `REPLACE_WITH_STAGING_D1_DATABASE_ID`）與 `env.staging.kv_namespaces[0].id`（目前是 placeholder `REPLACE_WITH_STAGING_KV_NAMESPACE_ID`）換成這兩個新值。
+2. 解除 `AGENTS.md`、`TECHNICAL.md`、`docs/payment/newebpay-prepaid.md` 裡「staging 不得驗證資料變更」的禁令文字，改寫成「staging 現在有自己的 D1／KV，可以驗證資料變更」——但要等下面「步驟 5」的隔離驗證通過才能真的改寫，光是換掉 ID 還不算數。
+3. 部署 staging（`wrangler deploy --env staging`，或讓 Cloudflare Workers Builds 的 Git 整合在下一次 push 時自動建置）。
+
+這兩個 ID 本身不是密鑰，可以直接寫進 `wrangler.jsonc`（Git-tracked）；`NEWEBPAY_*`、`GEMINI_API_KEY` 等 secrets 仍然只能用 `wrangler secret put --env staging` 設定，不寫進任何檔案。
+
+## 步驟 5：驗證資料層真的隔離了（D1 與 KV 都要驗）
+
+部署完成後，實際在 staging bot 上跑一輪文字／語音／照片翻譯，然後對照正式 D1 的計數沒有變動：
+
+```bash
+# 隔離前先抓一次正式 D1 的快照
+npx wrangler d1 execute bahasa-bot-db --remote \
+  --command="SELECT (SELECT COUNT(*) FROM tenants) AS tenants, (SELECT COUNT(*) FROM wallets) AS wallets, (SELECT COUNT(*) FROM credit_ledger) AS credit_ledger, (SELECT COUNT(*) FROM usage_events) AS usage_events;"
+
+# 對 staging bot 傳幾則訊息之後，再跑一次同一句查詢，數字應該完全沒變
+```
+
+用假 tenant id 在 staging D1 上跑一次 migration 或額度調整 SQL，確認影響範圍只在 staging（不會出現在正式庫的同一句查詢裡）。
+
+**D1 沒問題不代表 KV 也隔離了**——如果 `wrangler.jsonc` 的 `env.staging.kv_namespaces[0].id` 沒換成功、還指到正式 KV，上面的 D1 檢查全部會通過，但 staging 寫入的額度快取／每日用量計數其實一直在覆蓋正式環境的 KV。所以必須額外驗證 KV：
+
+```bash
+# 對 staging bot 傳一則訊息之後，用一個好認的 key 樣式去查 staging KV
+npx wrangler kv key list --binding BOT_KV --env staging | grep "<tenant 或 date 的關鍵字>"
+
+# 同一個 key 樣式，改查正式環境（不加 --env）——不應該出現剛剛在 staging 寫入的那筆
+npx wrangler kv key list --binding BOT_KV | grep "<tenant 或 date 的關鍵字>"
+```
+
+只有當 D1 與 KV 兩層都各自查得到 staging 寫入、且都沒有互相污染，才算真正隔離；任何一層還沒驗證過，就不能宣稱 staging 可以拿來驗證資料變更。
+
+## 目前狀態
+
+`wrangler.jsonc` 的 `env.staging` 已經把 D1／KV 換成明顯打不通的 placeholder（不再與正式環境共用同一組 ID），但這只解決「**之後新的部署**悄悄誤寫正式資料」的風險，**不等於 staging 已經隔離完成、也不等於現在跑的 staging bot 就安全**——見上面「立即行動」，Cloudflare 上已經部署的那個 Worker 仍然綁著正式 D1／KV，直到你完成上面步驟 1-4、把兩個真實 ID 換上去並成功重新部署為止。
+
+在完成上面的步驟、把 ID 交給 agent 換掉 placeholder，並且完成「步驟 5：驗證資料層真的隔離了」之前，`AGENTS.md`、`TECHNICAL.md` 與 `docs/payment/newebpay-prepaid.md` 裡「staging 不得驗證資料變更」的禁令**繼續有效**——光是把 ID 換成真實值，還不能證明兩層資源真的各自獨立、沒有互相污染，必須實際跑過步驟 5 的 D1／KV 雙重驗證後，才能把那些禁令改寫成「staging 現在可以驗證資料變更」。

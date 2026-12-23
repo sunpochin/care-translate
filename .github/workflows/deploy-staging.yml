@@ -1,0 +1,70 @@
+# 檔案用途：staging 分支的 CI 通過後，自動從 wrangler.jsonc.example 組出 wrangler.jsonc 並部署到 Cloudflare Worker 的 staging 環境（indo-tw-translate-bot-staging）。
+# 所在層：.github/workflows；與 ci.yml 並列。
+# 主要關聯：部署目標對應 wrangler.jsonc.example 的 env.staging；因公開 repo 不追蹤 wrangler.jsonc，需透過 GitHub Secrets 注入 staging 資源 ID 與 CLOUDFLARE_API_TOKEN。
+
+name: Deploy Staging
+
+on:
+  # 用 workflow_run 掛在 CI 之後，避免 CI 沒過（format/typecheck/test 失敗）時，
+  # 這個獨立 workflow 仍然用同一個 push 事件並行把未驗證的版本部署出去。
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [staging]
+
+permissions:
+  contents: read
+
+# staging 是單一環境，短時間內連續 push 只需要最新一次成功部署；
+# 用 concurrency 序列化，避免較舊的 run 晚完成而覆蓋掉新的部署結果。
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # 公開 repo 將 wrangler.jsonc 列入 .gitignore 以保護真實資源 ID；
+      # CI 部署時由環境 secrets 即時產生設定檔，未設定時直接失敗中斷，避免誤部署到未隔離環境。
+      - name: Generate wrangler.jsonc from template
+        env:
+          STAGING_KV_NAMESPACE_ID: ${{ secrets.STAGING_KV_NAMESPACE_ID }}
+          STAGING_D1_DATABASE_ID: ${{ secrets.STAGING_D1_DATABASE_ID }}
+          STAGING_PUBLIC_APP_ORIGIN: ${{ secrets.STAGING_PUBLIC_APP_ORIGIN }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const required = ["STAGING_KV_NAMESPACE_ID", "STAGING_D1_DATABASE_ID", "STAGING_PUBLIC_APP_ORIGIN"];
+            const missing = required.filter((k) => !process.env[k]?.trim());
+            if (missing.length > 0) {
+              console.error("Missing required staging secrets:", missing.join(", "));
+              process.exit(1);
+            }
+            let content = fs.readFileSync("wrangler.jsonc.example", "utf8");
+            content = content
+              .replace("<YOUR_STAGING_KV_NAMESPACE_ID>", process.env.STAGING_KV_NAMESPACE_ID.trim())
+              .replace("<YOUR_STAGING_D1_DATABASE_ID>", process.env.STAGING_D1_DATABASE_ID.trim())
+              .replace("https://<your-staging-worker>.workers.dev", process.env.STAGING_PUBLIC_APP_ORIGIN.trim());
+            fs.writeFileSync("wrangler.jsonc", content);
+          '
+      # CLOUDFLARE_API_TOKEN 未設定時直接失敗中斷，避免誤以為已部署但其實跳過
+      - name: Deploy to Cloudflare Worker (staging)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -z "${CLOUDFLARE_API_TOKEN}" ]; then
+            echo "Missing required secret: CLOUDFLARE_API_TOKEN"
+            exit 1
+          fi
+          npx wrangler deploy --env staging

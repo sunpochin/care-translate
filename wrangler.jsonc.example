@@ -1,0 +1,116 @@
+// 檔案用途：提供 Cloudflare Worker 部署設定的公開範例，含模型 vars、cron 觸發、必填 secret 名稱、資源 bindings 與 staging 設定。
+// 所在層：repository root，是新環境照著抄一份成 wrangler.jsonc（已被 .gitignore 排除）的樣板；實際部署讀的是 wrangler.jsonc，不是本檔。
+// 主要關聯：對應 src/config/env.ts 讀取的環境變數；金絲雀排程見 src/ops/canary.ts。敏感值與真實 ID 一律不寫在此檔。
+
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "indo-tw-translate-bot",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-07-01",
+
+  // 應用設定 (模型型號與功能開關)
+  "vars": {
+    "OPENAI_TEXT_MODEL": "gpt-5.6-sol",
+    "GEMINI_AUDIO_MODEL": "gemini-3.6-flash",
+    "GEMINI_PHOTO_MODEL": "gemini-3.6-flash",
+    "PUBLIC_APP_ORIGIN": "https://<your-worker>.workers.dev",
+
+    // 付費入口總開關（Issue #89）。藍新特店審核通過前維持 "false"，過審後改成 "true" 即可恢復
+    // /加值、/訂閱、/線上付款 與 /payment/checkout。判讀是 fail-closed：拿掉這一行或拼錯值都等於關閉，
+    // 所以不必擔心「忘了設定就把付款頁曝光出去」，但也代表要開啟時必須寫對。
+    "PAYMENTS_ENABLED": "false",
+
+    // 翻譯金絲雀總開關（src/ops/canary.ts）。不設定或設成其他值都視為開啟（fail-open，跟上面
+    // PAYMENTS_ENABLED 方向相反，因為金絲雀只是監控，關掉不會曝露風險）。開源預設關閉以免誤報，
+    // 實際上線並設定好 ALERT_LINE_USER_ID 後再改為 "true"。
+    "CANARY_ENABLED": "false"
+  },
+
+  // 每小時跑一次翻譯金絲雀（src/ops/canary.ts），用真實 API 確認翻譯還通，失敗時推播告警。
+  // 需要另外設定 ALERT_LINE_USER_ID secret，否則告警會無聲無息地被丟掉。
+  "triggers": {
+    "crons": ["0 * * * *"]
+  },
+
+  // 生產環境保留基本除錯能力，採樣率設為 0.1 避免 100% 記錄照護對話
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true,
+      "head_sampling_rate": 0.1
+    },
+    "traces": {
+      "enabled": false
+    }
+  },
+
+  // 部署前強驗證必填之 Secret 名稱
+  "secrets": {
+    "required": [
+      "LINE_CHANNEL_SECRET",
+      "LINE_CHANNEL_ACCESS_TOKEN",
+      "GEMINI_API_KEY"
+    ]
+  },
+
+  // 請替換為您於 Cloudflare 建立之 KV namespace ID:
+  //   npx wrangler kv namespace create BOT_KV
+  "kv_namespaces": [
+    {
+      "binding": "BOT_KV",
+      "id": "<YOUR_KV_NAMESPACE_ID>"
+    }
+  ],
+
+  // 請替換為您於 Cloudflare 建立之 D1 database ID:
+  //   npx wrangler d1 create bahasa-bot-db
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "bahasa-bot-db",
+      "database_id": "<YOUR_D1_DATABASE_ID>"
+    }
+  ],
+
+  // Staging 測試環境設定（獨立於正式環境，避免開發測試干擾第一線看護）
+  "env": {
+    "staging": {
+      "name": "indo-tw-translate-bot-staging",
+
+      // staging 明確不跑金絲雀，避免 API 成本與告警重複。空陣列是為了不依賴 wrangler 的繼承規則。
+      "triggers": {
+        "crons": []
+      },
+
+      // PUBLIC_APP_ORIGIN 指向 staging 自己的網域，避免 staging 付款連結導向正式站
+      "vars": {
+        "OPENAI_TEXT_MODEL": "gpt-5.6-sol",
+        "GEMINI_AUDIO_MODEL": "gemini-3.6-flash",
+        "GEMINI_PHOTO_MODEL": "gemini-3.6-flash",
+        "PUBLIC_APP_ORIGIN": "https://<your-staging-worker>.workers.dev"
+      },
+      "secrets": {
+        "required": [
+          "LINE_CHANNEL_SECRET",
+          "LINE_CHANNEL_ACCESS_TOKEN",
+          "GEMINI_API_KEY"
+        ]
+      },
+      // 請替換為 staging 專屬的 KV 與 D1 ID，切勿與正式環境共用
+      "kv_namespaces": [
+        {
+          "binding": "BOT_KV",
+          "id": "<YOUR_STAGING_KV_NAMESPACE_ID>"
+        }
+      ],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "indo-tw-translate-bot-staging",
+          "database_id": "<YOUR_STAGING_D1_DATABASE_ID>"
+        }
+      ]
+    }
+  }
+}

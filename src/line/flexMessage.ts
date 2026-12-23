@@ -1,0 +1,725 @@
+// 檔案用途：組裝用量、訂閱、說明、加值與管理者後台統計的 LINE Flex Message 卡片，所有使用者可見文字皆中印雙語並列。
+// 所在層：src/line，純資料組裝（Record<string, unknown> 泡泡結構），不呼叫任何外部 API。
+// 主要關聯：被 src/webhook/textCommands.ts 呼叫組卡片，資料分別來自 src/auth/quota.ts、src/db/ledger.ts、src/db/products.ts、src/db/adminStats.ts，加值卡片的月上限數字來自 src/billing/topUpCap.ts。
+
+import { DAILY_LIMIT_UNITS, FREE_MONTHLY_LIMIT_UNITS, type QuotaCheckResult } from "../auth/quota"
+import type { RecentUsageEvent } from "../db/ledger"
+import type { PrepaidProduct } from "../db/products"
+import { type AdminStats, maskTenantId, tenantKindLabel } from "../db/adminStats"
+import { MONTHLY_TOP_UP_CAP_TWD } from "../billing/topUpCap"
+
+const MESSAGE_TYPE_LABEL: Record<RecentUsageEvent["messageType"], string> = {
+  text: "文字 / Teks",
+  audio: "語音 / Suara",
+  photo: "照片 / Foto"
+}
+
+// 只取到日期，不含時分，避免手機小螢幕上一行放不下卡片寬度。
+const formatUsageDate = (createdAt: string): string => createdAt.slice(0, 10)
+
+// 建立用量查詢的 Flex Message 泡泡卡片
+export const buildUsageFlexContainer = (
+  quota: QuotaCheckResult,
+  recentUsage: RecentUsageEvent[] = []
+): Record<string, unknown> => {
+  const percentage = Math.min(Math.round((quota.usedCount / quota.limit) * 100), 100)
+  // premium 是訂閱權益寫進 tenants.tier 的值（src/db/entitlements.ts），pro 是白名單／無限額度租戶的既有值；
+  // 兩者對使用者而言都是「專業版」，差別只在後台怎麼來的，不需要讓看護在卡片上分辨。
+  const tierName =
+    quota.tier === "pro" || quota.tier === "premium" ? "專業版方案 (Pro)" : "免費版方案 (Free)"
+  // 只在真的有方案時顯示到期日：免費版租戶看到「有效至」只會困惑，
+  // 而手動塞進權益帳本卻沒同步 tier 的資料也不該在這裡被當成已開通（額度其實沒生效）。
+  const entitlementEndsOn =
+    quota.tier !== "free" && quota.entitlementEndsAt
+      ? quota.entitlementEndsAt.slice(0, 10)
+      : undefined
+  const progressColor = percentage >= 90 ? "#E53935" : percentage >= 70 ? "#FB8C00" : "#43A047"
+
+  return {
+    type: "bubble",
+    header: {
+      type: "box",
+      layout: "vertical",
+      backgroundColor: "#1E88E5",
+      contents: [
+        {
+          type: "text",
+          text: "📊 翻譯用量狀態 / Status",
+          weight: "bold",
+          size: "lg",
+          color: "#FFFFFF"
+        }
+      ]
+    },
+    body: {
+      type: "box",
+      layout: "vertical",
+      spacing: "md",
+      contents: [
+        {
+          type: "box",
+          layout: "horizontal",
+          contents: [
+            {
+              type: "text",
+              text: "目前方案",
+              size: "sm",
+              color: "#888888",
+              flex: 1
+            },
+            {
+              type: "text",
+              text: tierName,
+              size: "sm",
+              weight: "bold",
+              color: "#333333",
+              align: "end",
+              flex: 2
+            }
+          ]
+        },
+        ...(entitlementEndsOn
+          ? [
+              {
+                type: "box",
+                layout: "horizontal",
+                contents: [
+                  {
+                    type: "text",
+                    text: "方案有效至",
+                    size: "sm",
+                    color: "#888888",
+                    flex: 1
+                  },
+                  {
+                    type: "text",
+                    text: `${entitlementEndsOn} / Aktif s.d.`,
+                    size: "sm",
+                    weight: "bold",
+                    color: "#333333",
+                    align: "end",
+                    flex: 2
+                  }
+                ]
+              }
+            ]
+          : []),
+        {
+          type: "box",
+          layout: "horizontal",
+          contents: [
+            {
+              type: "text",
+              text: "本月已用句數",
+              size: "sm",
+              color: "#888888",
+              flex: 1
+            },
+            {
+              type: "text",
+              text: `${quota.usedCount} / ${quota.limit} 句`,
+              size: "sm",
+              weight: "bold",
+              color: "#111111",
+              align: "end",
+              flex: 2
+            }
+          ]
+        },
+        {
+          type: "box",
+          layout: "horizontal",
+          contents: [
+            {
+              // quota.availableUnits 是 wallets.available_units，免費額度與已加值 units 同一欄位加總算出，
+              // 不是「只有加值才有的餘額」；標成「剩餘可用額度」才不會讓沒加值過的人誤以為自己買過用量包。
+              type: "text",
+              text: "剩餘可用額度",
+              size: "sm",
+              color: "#888888",
+              flex: 1
+            },
+            {
+              type: "text",
+              text: `${quota.availableUnits} units`,
+              size: "sm",
+              weight: "bold",
+              color: "#111111",
+              align: "end",
+              flex: 2
+            }
+          ]
+        },
+        ...(quota.dailyUsedUnits !== undefined
+          ? [
+              {
+                type: "box",
+                layout: "horizontal",
+                contents: [
+                  {
+                    type: "text",
+                    text: "今日剩餘 / Sisa hari ini",
+                    size: "sm",
+                    color: "#888888",
+                    flex: 1
+                  },
+                  {
+                    type: "text",
+                    text: `${Math.max(DAILY_LIMIT_UNITS - quota.dailyUsedUnits, 0)} units`,
+                    size: "sm",
+                    weight: "bold",
+                    color: "#111111",
+                    align: "end",
+                    flex: 2
+                  }
+                ]
+              }
+            ]
+          : []),
+        {
+          type: "box",
+          layout: "vertical",
+          margin: "md",
+          contents: [
+            {
+              type: "text",
+              text: `使用率 ${percentage}%`,
+              size: "xs",
+              color: "#666666"
+            },
+            {
+              type: "box",
+              layout: "vertical",
+              backgroundColor: "#E0E0E0",
+              height: "8px",
+              cornerRadius: "4px",
+              margin: "xs",
+              contents: [
+                {
+                  type: "box",
+                  layout: "vertical",
+                  backgroundColor: progressColor,
+                  width: `${percentage}%`,
+                  height: "8px",
+                  cornerRadius: "4px",
+                  contents: []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          type: "text",
+          text: "提示：額度將於每月 1 日自動歸零重置。\nNote: Kuota akan diperbarui setiap tanggal 1.",
+          size: "xs",
+          color: "#999999",
+          wrap: true,
+          margin: "md"
+        },
+        ...(recentUsage.length > 0
+          ? [
+              {
+                type: "box",
+                layout: "vertical",
+                margin: "md",
+                spacing: "xs",
+                contents: [
+                  {
+                    type: "text",
+                    text: "最近扣量 / Riwayat terbaru",
+                    size: "xs",
+                    weight: "bold",
+                    color: "#666666"
+                  },
+                  ...recentUsage.map((event) => ({
+                    type: "box",
+                    layout: "horizontal",
+                    contents: [
+                      {
+                        type: "text",
+                        text: `${formatUsageDate(event.createdAt)} ${MESSAGE_TYPE_LABEL[event.messageType]}`,
+                        size: "xs",
+                        color: "#888888",
+                        flex: 3
+                      },
+                      {
+                        type: "text",
+                        text: `-${event.units} units`,
+                        size: "xs",
+                        color: "#888888",
+                        align: "end",
+                        flex: 1
+                      }
+                    ]
+                  }))
+                ]
+              }
+            ]
+          : [])
+      ]
+    },
+    footer: {
+      type: "box",
+      layout: "vertical",
+      spacing: "sm",
+      contents: [
+        {
+          type: "button",
+          style: "primary",
+          color: "#1E88E5",
+          action: {
+            type: "message",
+            label: "加值 / Isi ulang",
+            text: "/加值"
+          }
+        }
+      ]
+    }
+  }
+}
+
+// 建立訂閱方案比較的 Flex Message 泡泡卡片
+export const buildSubscribeFlexContainer = (): Record<string, unknown> => {
+  return {
+    type: "bubble",
+    header: {
+      type: "box",
+      layout: "vertical",
+      backgroundColor: "#43A047",
+      contents: [
+        {
+          type: "text",
+          text: "💎 訂閱方案比較 / Langganan",
+          weight: "bold",
+          size: "lg",
+          color: "#FFFFFF"
+        }
+      ]
+    },
+    body: {
+      type: "box",
+      layout: "vertical",
+      spacing: "lg",
+      contents: [
+        {
+          type: "box",
+          layout: "vertical",
+          backgroundColor: "#F5F5F5",
+          paddingAll: "md",
+          cornerRadius: "md",
+          contents: [
+            {
+              type: "text",
+              text: "免費版 Free Plan（推廣期加碼 / Promosi）",
+              weight: "bold",
+              size: "md",
+              color: "#333333"
+            },
+            {
+              type: "text",
+              text: "NT$ 0 / 月",
+              size: "sm",
+              color: "#666666",
+              margin: "xs"
+            },
+            {
+              type: "text",
+              text: "• 推廣期每月 300 units 免費額度\n• Masa promosi: 300 unit/bulan\n• 中印雙向文字與語音翻譯",
+              size: "xs",
+              color: "#666666",
+              wrap: true,
+              margin: "sm"
+            }
+          ]
+        },
+        {
+          type: "box",
+          layout: "vertical",
+          backgroundColor: "#E8F5E9",
+          paddingAll: "md",
+          cornerRadius: "md",
+          contents: [
+            {
+              type: "text",
+              text: "專業版 Pro Plan ⭐ 推薦",
+              weight: "bold",
+              size: "md",
+              color: "#2E7D32"
+            },
+            {
+              type: "text",
+              text: "NT$ 50 / 月",
+              size: "sm",
+              weight: "bold",
+              color: "#1B5E20",
+              margin: "xs"
+            },
+            {
+              type: "text",
+              text: "• 每月 1,000 句高額度翻譯\n• 支援照片/藥單辨識 (OCR)\n• 專屬客服與緊急聯絡提醒",
+              size: "xs",
+              color: "#2E7D32",
+              wrap: true,
+              margin: "sm"
+            }
+          ]
+        }
+      ]
+    },
+    footer: {
+      type: "box",
+      layout: "vertical",
+      contents: [
+        {
+          type: "button",
+          style: "primary",
+          color: "#43A047",
+          action: {
+            type: "message",
+            label: "線上立即訂閱 NT$50/月",
+            text: "/線上付款"
+          }
+        }
+      ]
+    }
+  }
+}
+
+// 建立指令與使用說明的 Flex Message 卡片
+export const buildHelpFlexContainer = (): Record<string, unknown> => {
+  return {
+    type: "bubble",
+    header: {
+      type: "box",
+      layout: "vertical",
+      backgroundColor: "#5C6BC0",
+      contents: [
+        {
+          type: "text",
+          text: "ℹ️ 系統指令說明 / Bantuan",
+          weight: "bold",
+          size: "lg",
+          color: "#FFFFFF"
+        }
+      ]
+    },
+    body: {
+      type: "box",
+      layout: "vertical",
+      spacing: "md",
+      contents: [
+        {
+          type: "text",
+          text: "您可以在聊天室直接傳送以下指令：",
+          size: "xs",
+          color: "#666666"
+        },
+        {
+          type: "box",
+          layout: "vertical",
+          backgroundColor: "#FAFAFA",
+          paddingAll: "sm",
+          cornerRadius: "sm",
+          spacing: "xs",
+          contents: [
+            {
+              type: "text",
+              text: "• /用量 (kuota) ：查詢剩餘翻譯句數",
+              size: "xs",
+              weight: "bold",
+              color: "#333333"
+            },
+            {
+              type: "text",
+              text: "• /訂閱 (langganan) ：檢視與升級付費方案",
+              size: "xs",
+              weight: "bold",
+              color: "#333333"
+            },
+            {
+              type: "text",
+              text: "• /加值 (isi ulang) ：購買預付用量包",
+              size: "xs",
+              weight: "bold",
+              color: "#333333"
+            },
+            {
+              type: "text",
+              text: "• /說明 (bantuan) ：顯示此說明選單",
+              size: "xs",
+              weight: "bold",
+              color: "#333333"
+            }
+          ]
+        },
+        {
+          type: "text",
+          text: "💡 直接傳送繁體中文或印尼文文字、語音訊息，Bot 將自動為您雙向翻譯！",
+          size: "xs",
+          color: "#5C6BC0",
+          wrap: true,
+          margin: "sm"
+        }
+      ]
+    }
+  }
+}
+
+// 建立加值用量包選購的 Flex Message 泡泡卡片；金額與 units 直接來自伺服器端目錄，不在這裡自行計算或硬編。
+// checkoutUrl 傳 null 代表「只開價目、不開付款」：藍新特店審核通過前，讓使用者先看到之後的價格，
+// 但卡片上完全沒有付款按鈕。刻意用同一個 builder 而不是另寫一張卡，價目與付款版才不會各自漂移。
+export const buildTopUpFlexContainer = (
+  products: PrepaidProduct[],
+  checkoutUrl: string | null
+): Record<string, unknown> => {
+  const priceListOnly = checkoutUrl === null
+  const packRows =
+    products.length > 0
+      ? products.map((product) => ({
+          type: "box",
+          layout: "vertical",
+          backgroundColor: "#F5F5F5",
+          paddingAll: "md",
+          cornerRadius: "md",
+          margin: "sm",
+          contents: [
+            {
+              type: "text",
+              text: product.name,
+              weight: "bold",
+              size: "md",
+              color: "#333333"
+            },
+            {
+              type: "text",
+              text: `NT$${product.amount} ・ ${product.units} units`,
+              size: "sm",
+              weight: "bold",
+              color: "#1E88E5",
+              margin: "xs"
+            }
+          ]
+        }))
+      : [
+          {
+            type: "text",
+            text: "目前沒有可購買的用量包，請稍後再試。\nSaat ini tidak ada paket yang tersedia, silakan coba lagi nanti.",
+            size: "xs",
+            color: "#999999",
+            wrap: true
+          }
+        ]
+
+  return {
+    type: "bubble",
+    header: {
+      type: "box",
+      layout: "vertical",
+      backgroundColor: "#1E88E5",
+      contents: [
+        {
+          type: "text",
+          text: priceListOnly
+            ? "💰 用量包價格 / Harga Paket Kuota"
+            : "💰 加值用量 / Isi Ulang Kuota",
+          weight: "bold",
+          size: "lg",
+          color: "#FFFFFF"
+        }
+      ]
+    },
+    body: {
+      type: "box",
+      layout: "vertical",
+      spacing: "sm",
+      contents: [
+        ...(priceListOnly
+          ? [
+              {
+                type: "text",
+                text: `🎁 推廣期免費使用中（每月 ${FREE_MONTHLY_LIMIT_UNITS} units），現在不需要付費。以下是付款開放後的預付用量包價格，沒有自動續訂：`,
+                size: "xs",
+                color: "#666666",
+                wrap: true
+              },
+              {
+                type: "text",
+                text: `🎁 Masa promosi gratis (${FREE_MONTHLY_LIMIT_UNITS} unit per bulan), saat ini tidak perlu membayar. Berikut harga paket kuota prabayar setelah pembayaran dibuka, tanpa perpanjangan otomatis:`,
+                size: "xs",
+                color: "#666666",
+                wrap: true
+              }
+            ]
+          : [
+              {
+                type: "text",
+                text: "預付用量包，沒有自動續訂，付款金額與 units 如下：",
+                size: "xs",
+                color: "#666666",
+                wrap: true
+              },
+              {
+                type: "text",
+                text: "Paket kuota prabayar, tanpa perpanjangan otomatis.",
+                size: "xs",
+                color: "#666666",
+                wrap: true
+              }
+            ]),
+        ...packRows,
+        // 月加值上限寫在卡片上（Issue #117）：付款前就先知道規則，不用等到結帳頁或被擋下才發現。
+        // 價目卡與付款卡共用這一行，因為上限是付款開放後一定會生效的規則，推廣期先看到也不會誤導。
+        {
+          type: "text",
+          text: `每戶每月加值上限 NT$${MONTHLY_TOP_UP_CAP_TWD}（台北時間每月 1 日重新計算）。\nBatas isi ulang NT$${MONTHLY_TOP_UP_CAP_TWD} per bulan per akun (dihitung ulang setiap tanggal 1, waktu Taipei).`,
+          size: "xs",
+          color: "#666666",
+          wrap: true,
+          margin: "md"
+        }
+      ]
+    },
+    footer: priceListOnly
+      ? {
+          type: "box",
+          layout: "vertical",
+          contents: [
+            {
+              type: "text",
+              text: "付款功能即將開放，開放前請放心免費使用。\nPembayaran akan segera dibuka. Sampai saat itu, silakan gunakan secara gratis.",
+              size: "xs",
+              color: "#999999",
+              wrap: true
+            }
+          ]
+        }
+      : {
+          type: "box",
+          layout: "vertical",
+          contents: [
+            {
+              type: "button",
+              style: "primary",
+              color: "#1E88E5",
+              action: {
+                // LINE 的 uri action label 上限是 20 個字元，超過整張 Flex Message 會被 LINE API 拒收；
+                // 完整雙語說明已經放在卡片內文，按鈕只需要短標籤。
+                type: "uri",
+                label: "加值 / Isi ulang",
+                uri: checkoutUrl
+              }
+            },
+            {
+              type: "text",
+              text: "不會顯示或記錄您的信用卡資訊。\nInformasi kartu kredit Anda tidak akan ditampilkan atau disimpan.",
+              size: "xs",
+              color: "#999999",
+              wrap: true,
+              margin: "md"
+            }
+          ]
+        }
+  }
+}
+
+// 管理者 /後台 卡片：只給 ALERT_LINE_USER_ID 本人在 1:1 聊天看，雙語規則照樣遵守（見 AGENTS.md 雙語介面規範）。
+// 一行一個「標籤：數字」，手機窄螢幕也能直接讀，不做圖表。
+const statRow = (label: string, value: string): Record<string, unknown> => ({
+  type: "box",
+  layout: "horizontal",
+  margin: "xs",
+  contents: [
+    { type: "text", text: label, size: "xs", color: "#666666", flex: 5, wrap: true },
+    {
+      type: "text",
+      text: value,
+      size: "xs",
+      color: "#333333",
+      weight: "bold",
+      flex: 3,
+      align: "end"
+    }
+  ]
+})
+
+const sectionTitle = (text: string): Record<string, unknown> => ({
+  type: "text",
+  text,
+  weight: "bold",
+  size: "sm",
+  color: "#1E88E5",
+  margin: "lg"
+})
+
+export const buildAdminStatsFlexContainer = (
+  stats: AdminStats,
+  dailyLimitUnits: number
+): Record<string, unknown> => {
+  const typeRows =
+    stats.monthByType.length > 0
+      ? stats.monthByType.map((row) =>
+          statRow(MESSAGE_TYPE_LABEL[row.messageType], `${row.count} ・ ${row.units} u`)
+        )
+      : [statRow("本月還沒有用量 / Belum ada pemakaian", "-")]
+
+  const topRows =
+    stats.topTenants.length > 0
+      ? stats.topTenants.map((row, index) =>
+          statRow(
+            `${index + 1}. ${maskTenantId(row.tenantId)}（${tenantKindLabel(row.tenantId)}）`,
+            `${row.count} ・ ${row.units} u${row.availableUnits === null ? "" : ` (${row.availableUnits})`}`
+          )
+        )
+      : [statRow("本月還沒有用量 / Belum ada pemakaian", "-")]
+
+  return {
+    type: "bubble",
+    size: "giga",
+    header: {
+      type: "box",
+      layout: "vertical",
+      backgroundColor: "#37474F",
+      contents: [
+        {
+          type: "text",
+          text: "🛠 後台統計 / Statistik Admin",
+          weight: "bold",
+          size: "lg",
+          color: "#FFFFFF"
+        }
+      ]
+    },
+    body: {
+      type: "box",
+      layout: "vertical",
+      contents: [
+        sectionTitle("用戶 / Pengguna"),
+        statRow("總用戶 / Total", `${stats.totalTenants}`),
+        statRow("個人 / Pribadi", `${stats.userTenants}`),
+        statRow("群組 / Grup", `${stats.groupTenants}`),
+        statRow("本月新增 / Baru bulan ini", `${stats.newTenantsThisMonth}`),
+        statRow("今天活躍 / Aktif hari ini", `${stats.activeToday}`),
+        statRow("本月活躍 / Aktif bulan ini", `${stats.activeThisMonth}`),
+        statRow(
+          `今天用滿 ${dailyLimitUnits} u / Kuota harian habis`,
+          `${stats.hitDailyLimitToday}`
+        ),
+        sectionTitle("本月用量（則數・units）/ Pemakaian bulan ini (pesan・unit)"),
+        ...typeRows,
+        sectionTitle("本月排行（則數・units（剩餘））/ Peringkat (pesan・unit (sisa))"),
+        ...topRows,
+        sectionTitle("付款 / Pembayaran"),
+        statRow("本月付款筆數 / Transaksi", `${stats.paidOrdersThisMonth}`),
+        statRow("本月收入 / Pendapatan", `NT$${stats.revenueThisMonth}`),
+        {
+          type: "text",
+          text: "只統計受額度管控的用戶，白名單不計入。u = units。\nHanya pengguna dengan kuota; daftar putih tidak dihitung. u = unit.",
+          size: "xxs",
+          color: "#999999",
+          wrap: true,
+          margin: "lg"
+        }
+      ]
+    }
+  }
+}

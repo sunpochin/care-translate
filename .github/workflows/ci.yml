@@ -1,0 +1,44 @@
+# 檔案用途：PR、main 與 staging 的 CI，跑 prettier、typecheck 與含覆蓋率的 vitest，並在 main 更新覆蓋率徽章。
+# 所在層：.github/workflows；與 deploy-staging.yml 並列。
+# 主要關聯：測試以 miniflare 啟動真正的 D1（test/helpers/d1.ts），miniflare 與 wrangler 都要求 Node 22 以上。
+
+name: CI
+
+on:
+  push:
+    branches: [main, staging]
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          # wrangler 4 與 miniflare（付款／帳本測試用的真 D1）都要求 Node >= 22
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm run typecheck
+      - run: npm run test:coverage
+      - name: Update coverage badge
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          PCT=$(node -e "console.log(Math.round(require('./coverage/coverage-summary.json').total.statements.pct))")
+          COLOR="brightgreen"
+          if [ "$PCT" -lt 80 ]; then COLOR="yellow"; fi
+          if [ "$PCT" -lt 50 ]; then COLOR="red"; fi
+          mkdir -p badges
+          echo "{\"schemaVersion\":1,\"label\":\"coverage\",\"message\":\"${PCT}%\",\"color\":\"${COLOR}\"}" > badges/coverage.json
+          if ! git diff --quiet badges/coverage.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add badges/coverage.json
+            git commit -m "chore: update coverage badge [skip ci]"
+            git push
+          fi

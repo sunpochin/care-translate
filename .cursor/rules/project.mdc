@@ -1,0 +1,11 @@
+---
+description: Project Coding Standards and Git Constraints
+globs: *
+---
+# Cursor Rule Adapter
+
+- Follow and obey the project's canonical source of truth: [AGENTS.md](./AGENTS.md).
+- Adhere strictly to the Prime Directive for all code modifications.
+- Prefer small, incremental edits. Do not silently rewrite file architecture.
+- Preserve existing coding style and Traditional Chinese code comment conventions.
+- Before changing many files or performing refactoring, explain your intended change.

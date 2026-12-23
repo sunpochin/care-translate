@@ -1,0 +1,64 @@
+// 檔案用途：LINE Messaging API webhook 事件的型別定義，以及解析後交給各流程使用的精簡事件形狀。
+// 所在層：src/line，是 LINE 通道的共用型別層，不含任何邏輯。
+// 主要關聯：src/line/eventParser.ts 產生這些型別，src/routes/webhook.ts 與 src/webhook/*Handler.ts 使用。
+
+export interface LineTextMessage {
+  type: "text"
+  id: string
+  text: string
+}
+
+export interface LineMessageEvent {
+  type: "message"
+  replyToken: string
+  // LINE 對同一次事件重送時會帶同一個 webhookEventId，是扣量冪等鍵的來源。
+  webhookEventId?: string
+  source: {
+    type: string
+    userId?: string
+    groupId?: string
+    roomId?: string
+  }
+  message: LineTextMessage | { type: string; [key: string]: unknown }
+}
+
+export type LineEvent = LineMessageEvent | { type: string; [key: string]: unknown }
+
+export interface LineWebhookBody {
+  destination: string
+  events: LineEvent[]
+}
+
+// 不分訊息種類（含貼圖、影片、檔案、位置）只取來源與 replyToken，給不需要訊息內容的判斷使用，
+// 目前只有陌生人私訊的「請到群組使用」提示（Issue #115）。
+export interface ParsedMessageSource {
+  replyToken: string
+  userId?: string
+  groupId?: string
+}
+
+export interface ParsedTextEvent {
+  replyToken: string
+  eventId?: string
+  messageId: string
+  userId?: string
+  groupId?: string
+  text: string
+}
+
+export interface ParsedAudioEvent {
+  replyToken: string
+  eventId?: string
+  userId?: string
+  groupId?: string
+  messageId: string
+  durationMs?: number
+}
+
+export interface ParsedImageEvent {
+  replyToken: string
+  eventId?: string
+  userId?: string
+  groupId?: string
+  messageId: string
+}

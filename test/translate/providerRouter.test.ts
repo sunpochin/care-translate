@@ -1,0 +1,337 @@
+// 檔案用途：驗證 provider router 的選路順序、fallback、最壞成本預估、失敗語意與語氣能力過濾。
+// 所在層：test/translate，對應 src/translate/providerRouter.ts；用假 provider 注入 registry，不打任何外部 API。
+// 主要關聯：這裡的保證被 src/routes/webhook.ts（回覆）與 src/billing/metering.ts（扣量）依賴。
+
+import { afterEach, describe, expect, it, vi } from "vitest"
+import type { Env } from "../../src/config/env"
+import type { TranslationProvider } from "../../src/translate/provider"
+import {
+  createProviderRouter,
+  resolveProviderChain,
+  supportsTask,
+  TRANSLATION_PROVIDERS
+} from "../../src/translate/providerRouter"
+
+const BASE_ENV: Env = {
+  LINE_CHANNEL_SECRET: "sec",
+  LINE_CHANNEL_ACCESS_TOKEN: "tok",
+  GEMINI_API_KEY: "gemini-key"
+}
+const WITH_OPENAI: Env = { ...BASE_ENV, OPENAI_API_KEY: "openai-key" }
+
+const AUDIO = { mimeType: "audio/x-m4a", base64Data: "AQID" }
+const PHOTO = { mimeType: "image/jpeg", base64Data: "AQID" }
+
+// 假 provider：id 必須沿用真實 id，因為選路順序表是以 id 寫死的。
+const fakeGemini = (overrides: Partial<TranslationProvider> = {}): TranslationProvider => ({
+  id: "gemini",
+  capabilities: { caregiverTone: true },
+  pricing: { text: 1, photo: 5, audio: { segmentMs: 30_000, unitsPerSegment: 5, maxUnits: 10 } },
+  isConfigured: (env) => Boolean(env.GEMINI_API_KEY),
+  translateText: vi.fn(async () => "hasil gemini"),
+  transcribeAudio: vi.fn(async () => "逐字稿"),
+  recognizePhoto: vi.fn(async () => "辨識原文：藥單"),
+  ...overrides
+})
+
+const fakeOpenAI = (overrides: Partial<TranslationProvider> = {}): TranslationProvider => ({
+  id: "openai",
+  capabilities: { caregiverTone: true },
+  pricing: { text: 3 },
+  isConfigured: (env) => Boolean(env.OPENAI_API_KEY),
+  translateText: vi.fn(async () => "hasil openai"),
+  ...overrides
+})
+
+describe("provider router", () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  describe("真實 registry 的選路結果（與改版前行為一致）", () => {
+    it("文字沒有 OPENAI_API_KEY 時只走 Gemini；有 key 時 OpenAI 優先、Gemini 殿後", () => {
+      expect(resolveProviderChain("text", BASE_ENV).map((p) => p.id)).toEqual(["gemini"])
+      expect(resolveProviderChain("text", WITH_OPENAI).map((p) => p.id)).toEqual([
+        "openai",
+        "gemini"
+      ])
+    })
+
+    it("語音與照片即使有 OPENAI_API_KEY 也只走 Gemini", () => {
+      expect(resolveProviderChain("audio", WITH_OPENAI).map((p) => p.id)).toEqual(["gemini"])
+      expect(resolveProviderChain("photo", WITH_OPENAI).map((p) => p.id)).toEqual(["gemini"])
+    })
+
+    it("registry 裡的兩家都宣告能負責最終照護譯文", () => {
+      expect(TRANSLATION_PROVIDERS.map((p) => p.id)).toEqual(["openai", "gemini"])
+      expect(TRANSLATION_PROVIDERS.every((p) => p.capabilities.caregiverTone)).toBe(true)
+    })
+
+    it("OpenAI 只支援文字任務，Gemini 三種都支援", () => {
+      const [openai, gemini] = TRANSLATION_PROVIDERS
+      expect(supportsTask(openai!, "text")).toBe(true)
+      expect(supportsTask(openai!, "audio")).toBe(false)
+      expect(supportsTask(openai!, "photo")).toBe(false)
+      expect(supportsTask(gemini!, "text")).toBe(true)
+      expect(supportsTask(gemini!, "audio")).toBe(true)
+      expect(supportsTask(gemini!, "photo")).toBe(true)
+    })
+  })
+
+  describe("估價與計價", () => {
+    it("預檢取 chain 內最貴者：有 OpenAI key 的文字估 3，沒有則估 1", () => {
+      const router = createProviderRouter([fakeOpenAI(), fakeGemini()])
+      expect(router.estimateTaskUnits("text", BASE_ENV)).toBe(1)
+      expect(router.estimateTaskUnits("text", WITH_OPENAI)).toBe(3)
+      expect(router.estimateTaskUnits("audio", WITH_OPENAI, 45_000)).toBe(10)
+      expect(router.estimateTaskUnits("photo", WITH_OPENAI)).toBe(5)
+    })
+
+    it("沒有任何可用 provider 時預估 0：後面不會有人成功、也不會有人被扣量", () => {
+      const router = createProviderRouter([fakeOpenAI(), fakeGemini()])
+      expect(router.estimateTaskUnits("text", { ...BASE_ENV, GEMINI_API_KEY: "" })).toBe(0)
+    })
+
+    it("查不到價格時退回 0 而不是 undefined，即使 pricing 在兩次讀取之間變動", () => {
+      let reads = 0
+      const flakyPricingProvider: TranslationProvider = {
+        id: "gemini",
+        capabilities: { caregiverTone: true },
+        get pricing() {
+          reads++
+          // 第一次讀取（selectTask 過濾）有標價才會進 chain；第二次讀取（估價）卻查不到，
+          // 模擬「有標價才進 chain，但估價時查不到」這種防禦分支。
+          return reads === 1 ? { text: 1 } : {}
+        },
+        isConfigured: () => true,
+        translateText: vi.fn(async () => "hasil")
+      }
+      const router = createProviderRouter([fakeOpenAI(), flakyPricingProvider])
+
+      expect(router.estimateTaskUnits("text", BASE_ENV)).toBe(0)
+    })
+
+    it("結帳依實際成功的 provider 計價；沒標價的組合直接丟錯而不是記成 0", () => {
+      const router = createProviderRouter([fakeOpenAI(), fakeGemini()])
+      expect(router.priceTask("text", "openai")).toBe(3)
+      expect(router.priceTask("text", "gemini")).toBe(1)
+      expect(router.priceTask("audio", "gemini", 31_000)).toBe(10)
+      expect(() => router.priceTask("photo", "openai")).toThrow(/no price/)
+    })
+  })
+
+  describe("執行與 fallback", () => {
+    it("OpenAI 成功就直接回，不再呼叫 Gemini，且結果帶 openai 作為扣量依據", async () => {
+      const gemini = fakeGemini()
+      const router = createProviderRouter([fakeOpenAI(), gemini])
+
+      const outcome = await router.runTextTranslation("text", "zh", "阿嬤今天吃藥了嗎", WITH_OPENAI)
+
+      expect(outcome).toEqual({ ok: true, text: "hasil openai", providerId: "openai" })
+      expect(gemini.translateText).not.toHaveBeenCalled()
+    })
+
+    it("OpenAI 回 null 時 fallback 到 Gemini，結果帶 gemini 讓扣量用便宜的單價", async () => {
+      const router = createProviderRouter([
+        fakeOpenAI({ translateText: vi.fn(async () => null) }),
+        fakeGemini()
+      ])
+
+      const outcome = await router.runTextTranslation("text", "zh", "阿嬤今天吃藥了嗎", WITH_OPENAI)
+
+      expect(outcome).toEqual({ ok: true, text: "hasil gemini", providerId: "gemini" })
+    })
+
+    it("全部失敗時回 ok:false 且沒有 providerId，呼叫端型別上就拿不到可扣量的來源", async () => {
+      const router = createProviderRouter([
+        fakeOpenAI({ translateText: vi.fn(async () => null) }),
+        fakeGemini({ translateText: vi.fn(async () => null) })
+      ])
+
+      const outcome = await router.runTextTranslation("text", "zh", "阿嬤今天吃藥了嗎", WITH_OPENAI)
+
+      expect(outcome).toEqual({ ok: false, text: null, providerId: null })
+    })
+
+    // 2026-09-19 事故：兩家都截斷、都乖乖回 null，不是例外，所以舊程式一聲不吭，
+    // 維運端要等使用者自己在 LINE 上發現翻譯壞掉。全數失敗必須主動告警。
+    it("全部失敗時主動告警並記 translation_chain_exhausted，不再靜默降級", async () => {
+      const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined)
+      const fetchSpy = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) })
+      vi.stubGlobal("fetch", fetchSpy)
+
+      const router = createProviderRouter([
+        fakeOpenAI({ translateText: vi.fn(async () => null) }),
+        fakeGemini({ translateText: vi.fn(async () => null) })
+      ])
+
+      await router.runTextTranslation("text", "zh", "阿嬤今天吃藥了嗎", {
+        ...WITH_OPENAI,
+        ALERT_LINE_USER_ID: "U-dev"
+      })
+
+      const logged = logSpy.mock.calls.map((call) => call[0] as string).join("\n")
+      expect(logged).toContain('"type":"translation_chain_exhausted","detail":"text"')
+
+      const pushCall = fetchSpy.mock.calls.find((call) =>
+        (call[0] as string).includes("message/push")
+      )
+      expect(pushCall).toBeDefined()
+      const pushBody = JSON.parse((pushCall![1] as RequestInit).body as string)
+      expect(pushBody.messages[0].text).toContain("翻譯全數失敗")
+      // 告警不得外洩照護訊息內容，只帶步驟標籤。
+      expect(pushBody.messages[0].text).not.toContain("阿嬤今天吃藥了嗎")
+    })
+
+    it("沒設定 ALERT_LINE_USER_ID 時不推播告警，但仍留下 log", async () => {
+      const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined)
+      const fetchSpy = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) })
+      vi.stubGlobal("fetch", fetchSpy)
+
+      // registry 仍要放 openai：resolveProviderChain 會依 id 查表，缺項是程式錯誤而不是「沒設 key」。
+      // BASE_ENV 沒有 OPENAI_API_KEY，所以實際 chain 只有 Gemini。
+      const router = createProviderRouter([
+        fakeOpenAI(),
+        fakeGemini({ translateText: vi.fn(async () => null) })
+      ])
+
+      await router.runTextTranslation("text", "zh", "阿嬤今天吃藥了嗎", BASE_ENV)
+
+      const logged = logSpy.mock.calls.map((call) => call[0] as string).join("\n")
+      expect(logged).toContain("translation_chain_exhausted")
+      expect(fetchSpy.mock.calls.some((call) => (call[0] as string).includes("message/push"))).toBe(
+        false
+      )
+    })
+
+    it("adapter 違約 throw 時當成失敗繼續 fallback，不讓例外炸出去害使用者收不到道歉", async () => {
+      const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined)
+      const router = createProviderRouter([
+        fakeOpenAI({
+          translateText: vi.fn(async () => {
+            throw new Error("boom")
+          })
+        }),
+        fakeGemini()
+      ])
+
+      const outcome = await router.runTextTranslation("text", "zh", "阿嬤今天吃藥了嗎", WITH_OPENAI)
+
+      expect(outcome).toEqual({ ok: true, text: "hasil gemini", providerId: "gemini" })
+      const logged = logSpy.mock.calls.map((call) => call[0] as string).join("\n")
+      expect(logged).toContain("openai_call_failed")
+      expect(logged).not.toContain("boom")
+    })
+
+    it("語音的翻譯步驟走 audio chain 而不是 text chain：有 OpenAI key 也只問 Gemini", async () => {
+      const openai = fakeOpenAI()
+      const gemini = fakeGemini()
+      const router = createProviderRouter([openai, gemini])
+
+      const outcome = await router.runTextTranslation(
+        "audio",
+        "zh",
+        "阿嬤今天吃藥了嗎",
+        WITH_OPENAI
+      )
+
+      expect(outcome.providerId).toBe("gemini")
+      expect(openai.translateText).not.toHaveBeenCalled()
+      expect(gemini.translateText).toHaveBeenCalledWith(
+        { mode: "zh", text: "阿嬤今天吃藥了嗎", logLabel: "audio_translation" },
+        WITH_OPENAI
+      )
+    })
+
+    it("語音逐字稿與照片辨識各自呼叫對應操作並帶回 providerId", async () => {
+      const gemini = fakeGemini()
+      const router = createProviderRouter([fakeOpenAI(), gemini])
+
+      await expect(router.runAudioTranscription(AUDIO, BASE_ENV)).resolves.toEqual({
+        ok: true,
+        text: "逐字稿",
+        providerId: "gemini"
+      })
+      expect(gemini.transcribeAudio).toHaveBeenCalledWith({ audio: AUDIO }, BASE_ENV)
+
+      await expect(router.runPhotoRecognition(PHOTO, BASE_ENV)).resolves.toEqual({
+        ok: true,
+        text: "辨識原文：藥單",
+        providerId: "gemini"
+      })
+      expect(gemini.recognizePhoto).toHaveBeenCalledWith({ photo: PHOTO }, BASE_ENV)
+    })
+
+    it("沿用既有 log 事件名，wrangler tail 的觀察方式不用改", async () => {
+      const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined)
+      const router = createProviderRouter([fakeOpenAI(), fakeGemini()])
+
+      await router.runTextTranslation("text", "zh", "阿嬤今天吃藥了嗎", BASE_ENV)
+
+      const logged = logSpy.mock.calls.map((call) => call[0] as string).join("\n")
+      expect(logged).toContain("gemini_call_start")
+      expect(logged).toContain("gemini_call_end")
+      expect(logged).not.toContain("阿嬤今天吃藥了嗎")
+    })
+  })
+
+  describe("能力過濾", () => {
+    it("不能負責最終照護譯文的 provider 會被跳過並留 log，不會直接回覆使用者", async () => {
+      const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined)
+      const machineOnly = fakeOpenAI({ capabilities: { caregiverTone: false } })
+      const router = createProviderRouter([machineOnly, fakeGemini()])
+
+      expect(router.resolveProviderChain("text", WITH_OPENAI).map((p) => p.id)).toEqual(["gemini"])
+      expect(router.estimateTaskUnits("text", WITH_OPENAI)).toBe(1)
+
+      const outcome = await router.runTextTranslation("text", "zh", "阿嬤今天吃藥了嗎", WITH_OPENAI)
+      expect(outcome.providerId).toBe("gemini")
+      expect(machineOnly.translateText).not.toHaveBeenCalled()
+      const logged = logSpy.mock.calls.map((call) => call[0] as string).join("\n")
+      expect(logged).toContain("translation_provider_skipped")
+    })
+
+    it("沒設定 key 的 provider 不進 chain，也不會被呼叫", async () => {
+      const openai = fakeOpenAI()
+      const router = createProviderRouter([openai, fakeGemini()])
+
+      const outcome = await router.runTextTranslation("text", "zh", "阿嬤今天吃藥了嗎", BASE_ENV)
+
+      expect(outcome.providerId).toBe("gemini")
+      expect(openai.translateText).not.toHaveBeenCalled()
+    })
+
+    it("有標價但缺操作、或有操作但沒標價，都不算支援該任務", () => {
+      const pricedButNoOperation = fakeGemini({ transcribeAudio: undefined })
+      const operationButNoPrice = fakeGemini({ pricing: { text: 1 } })
+
+      expect(supportsTask(pricedButNoOperation, "audio")).toBe(false)
+      expect(supportsTask(operationButNoPrice, "photo")).toBe(false)
+      expect(
+        createProviderRouter([fakeOpenAI(), pricedButNoOperation]).resolveProviderChain(
+          "audio",
+          BASE_ENV
+        )
+      ).toEqual([])
+    })
+
+    it("選路順序表裡的 id 若沒在注入的 registry 裡，直接 throw 而不是靜默跳過", () => {
+      const router = createProviderRouter([fakeGemini()])
+
+      expect(() => router.resolveProviderChain("text", WITH_OPENAI)).toThrow(
+        "unknown translation provider: openai"
+      )
+    })
+
+    it("chain 為空時回 ok:false 並記錄 unavailable，而不是 throw", async () => {
+      const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined)
+      const router = createProviderRouter([fakeOpenAI(), fakeGemini()])
+
+      const outcome = await router.runPhotoRecognition(PHOTO, { ...BASE_ENV, GEMINI_API_KEY: "" })
+
+      expect(outcome).toEqual({ ok: false, text: null, providerId: null })
+      const logged = logSpy.mock.calls.map((call) => call[0] as string).join("\n")
+      expect(logged).toContain("translation_provider_unavailable")
+    })
+  })
+})

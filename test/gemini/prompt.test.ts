@@ -1,0 +1,185 @@
+import { describe, it, expect } from "vitest"
+import {
+  buildTranslationPrompt,
+  buildAudioTranscriptionPrompt,
+  buildPhotoTranslationPrompt
+} from "../../src/gemini/prompt"
+
+describe("buildTranslationPrompt", () => {
+  it("asks for an Indonesian-only translation for zh mode", () => {
+    const prompt = buildTranslationPrompt("zh", "阿嬤今天吃藥了嗎")
+
+    expect(prompt).toContain("印尼文")
+    expect(prompt).toContain("阿嬤今天吃藥了嗎")
+  })
+
+  it("asks for a Traditional Chinese-only translation for id mode", () => {
+    const prompt = buildTranslationPrompt("id", "Apakah sudah minum obat")
+
+    expect(prompt).toContain("繁體中文")
+  })
+
+  it("instructs no titles, no repeated original, and no extra commentary", () => {
+    const prompt = buildTranslationPrompt("zh", "測試")
+
+    expect(prompt).toContain("不要加上任何標題")
+    expect(prompt).toContain("不要重複原文")
+    expect(prompt).toContain("不要加上額外說明或建議回覆")
+  })
+
+  it("includes the warm, non-diagnostic tone rules", () => {
+    const prompt = buildTranslationPrompt("zh", "測試")
+
+    expect(prompt).toContain("溫暖")
+    expect(prompt).toContain("不可捏造事實")
+  })
+
+  it("asks for natural conversational Indonesian using Anda, not stiff textbook phrasing", () => {
+    const prompt = buildTranslationPrompt("zh", "測試")
+
+    expect(prompt).toContain("Anda")
+    expect(prompt).toContain("口語")
+    expect(prompt).toContain("不要像教科書或正式文件")
+  })
+
+  it("asks for natural conversational Chinese, not stiff document phrasing", () => {
+    const prompt = buildTranslationPrompt("id", "tes")
+
+    expect(prompt).toContain("口語")
+    expect(prompt).toContain("不要像正式文件或機器翻譯")
+  })
+
+  it("prefers warm 'ingin' phrasing over demanding 'butuh' phrasing", () => {
+    const prompt = buildTranslationPrompt("zh", "我需要你有充足的休息")
+
+    expect(prompt).toContain("ingin")
+    expect(prompt).toContain("Saya benar-benar ingin Anda cukup istirahat")
+    expect(prompt).toContain("不要翻成「Saya benar-benar butuh Anda istirahat yang cukup」")
+  })
+
+  it("locks in specific word-choice preferences (sesama orang Indonesia, uang lembur)", () => {
+    const prompt = buildTranslationPrompt("zh", "測試")
+
+    expect(prompt).toContain("sesama orang Indonesia")
+    expect(prompt).toContain("tidak akan memotong uang lembur Anda")
+  })
+
+  it("keeps Chinese names in original script with optional romanization, applies to both directions", () => {
+    const zhPrompt = buildTranslationPrompt("zh", "測試")
+    const idPrompt = buildTranslationPrompt("id", "tes")
+
+    expect(zhPrompt).toContain("保留原文字型")
+    expect(zhPrompt).toContain("王小明 (Wang Xiaoming)")
+    expect(idPrompt).toContain("保留原文字型")
+  })
+
+  it("asks for bilingual place names, hospital departments, and road names, applies to both directions", () => {
+    const zhPrompt = buildTranslationPrompt("zh", "測試")
+    const idPrompt = buildTranslationPrompt("id", "tes")
+
+    expect(zhPrompt).toContain("高雄醫學院 (Kaohsiung Medical University Hospital)")
+    expect(zhPrompt).toContain("醫院科別")
+    expect(zhPrompt).toContain("路名")
+    expect(idPrompt).toContain("醫院科別")
+  })
+
+  it("warns against ambiguous abbreviations like HP, applies to both directions", () => {
+    const zhPrompt = buildTranslationPrompt("zh", "測試")
+    const idPrompt = buildTranslationPrompt("id", "tes")
+
+    expect(zhPrompt).toContain("不要使用容易造成誤會的縮寫")
+    expect(zhPrompt).toContain("HP")
+    expect(idPrompt).toContain("不要使用容易造成誤會的縮寫")
+  })
+
+  it("requires exact preservation of numbers, dosages, and times, applies to both directions", () => {
+    const zhPrompt = buildTranslationPrompt("zh", "測試")
+    const idPrompt = buildTranslationPrompt("id", "tes")
+
+    expect(zhPrompt).toContain("不可以意譯、四捨五入或約略帶過")
+    expect(idPrompt).toContain("不可以意譯、四捨五入或約略帶過")
+  })
+
+  it("requires explicit currency labeling, applies to both directions", () => {
+    const zhPrompt = buildTranslationPrompt("zh", "測試")
+    const idPrompt = buildTranslationPrompt("id", "tes")
+
+    expect(zhPrompt).toContain("明確標示幣別")
+    expect(zhPrompt).toContain("NT$")
+    expect(zhPrompt).toContain("Rp")
+    expect(idPrompt).toContain("明確標示幣別")
+  })
+
+  it("asks to preserve emoji and tone punctuation, applies to both directions", () => {
+    const zhPrompt = buildTranslationPrompt("zh", "測試")
+    const idPrompt = buildTranslationPrompt("id", "tes")
+
+    expect(zhPrompt).toContain("表情符號")
+    expect(zhPrompt).toContain("盡量保留")
+    expect(idPrompt).toContain("表情符號")
+  })
+
+  it("asks for Ramadan-aware sensitivity around schedules, applies to both directions", () => {
+    const zhPrompt = buildTranslationPrompt("zh", "測試")
+    const idPrompt = buildTranslationPrompt("id", "tes")
+
+    expect(zhPrompt).toContain("穆斯林")
+    expect(zhPrompt).toContain("Ramadan")
+    expect(zhPrompt).toContain("Sahur")
+    expect(zhPrompt).toContain("Iftar")
+    expect(idPrompt).toContain("Ramadan")
+  })
+
+  it("matches the snapshot for the 充足的休息 caregiver example", () => {
+    const prompt = buildTranslationPrompt(
+      "zh",
+      "我真的需要你有充足的休息。週末你出去放假跟朋友，其他印尼人，穆斯林聚會也好。我不會扣掉加班費的。"
+    )
+
+    expect(prompt).toMatchSnapshot()
+  })
+})
+
+describe("buildAudioTranscriptionPrompt", () => {
+  it("asks for a verbatim transcript in whichever language was spoken, no translation, no timestamps", () => {
+    const prompt = buildAudioTranscriptionPrompt()
+
+    expect(prompt).toContain("中文或印尼文")
+    expect(prompt).toContain("繁體中文，不是簡體中文")
+    expect(prompt).toContain("不需要翻譯成其他語言")
+    expect(prompt).toContain("不要加上時間戳記")
+    expect(prompt).toContain("不要逐字重複相同內容")
+  })
+
+  it("includes the shared tone rules", () => {
+    const prompt = buildAudioTranscriptionPrompt()
+
+    expect(prompt).toContain("溫暖")
+    expect(prompt).toContain("不可捏造事實")
+  })
+})
+
+describe("buildPhotoTranslationPrompt", () => {
+  it("asks for the four fixed structured sections", () => {
+    const prompt = buildPhotoTranslationPrompt()
+
+    expect(prompt).toContain("辨識原文：")
+    expect(prompt).toContain("印尼文翻譯：")
+    expect(prompt).toContain("中文摘要：")
+    expect(prompt).toContain("需要確認的地方：")
+  })
+
+  it("instructs not to invent content and to ask for a retake when unclear", () => {
+    const prompt = buildPhotoTranslationPrompt()
+
+    expect(prompt).toContain("不要憑空猜測或捏造內容")
+    expect(prompt).toContain("請重新拍攝更清楚、對焦正確的照片再傳一次")
+  })
+
+  it("includes the shared tone rules", () => {
+    const prompt = buildPhotoTranslationPrompt()
+
+    expect(prompt).toContain("溫暖")
+    expect(prompt).toContain("不可捏造事實")
+  })
+})

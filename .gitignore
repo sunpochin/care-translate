@@ -1,0 +1,24 @@
+node_modules
+.wrangler
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+dist
+*.log
+coverage
+scripts/out/
+
+# 公開 repo 絕不追蹤真實 Cloudflare resource IDs 與本機密鑰，避免帳號資源識別碼與金鑰外流
+wrangler.jsonc
+wrangler.toml
+
+# AI Tooling & Metadata
+.serena/
+.agents/
+.codex/
+.claude/
+
+# Keep the public templates, but never commit real local credentials.
+!.env.example
+!wrangler.jsonc.example

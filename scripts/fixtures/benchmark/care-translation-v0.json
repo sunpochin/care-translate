@@ -1,0 +1,1335 @@
+{
+  "version": "v0",
+  "spec": "docs/quality/care-translation-benchmark.md",
+  "items": [
+    {
+      "id": "zh-001",
+      "mode": "zh",
+      "source": "阿嬤的藥吃了嗎？",
+      "failureModes": [
+        "wrong-person",
+        "elliptical-context"
+      ],
+      "mustContain": [
+        "obat",
+        "ama|nenek|oma"
+      ],
+      "mustNotContain": [
+        "anda sudah minum obat",
+        "kamu sudah minum obat",
+        "anda minum obat",
+        "kamu minum obat"
+      ],
+      "notes": "吃藥的人是阿嬤，不是看護本人；譯文要保留主詞，不能變成問看護自己吃藥了沒。",
+      "reference": "Apakah Ama sudah minum obatnya?"
+    },
+    {
+      "id": "zh-002",
+      "mode": "zh",
+      "source": "醫生說阿公這幾天不能吃太鹹，麻煩你煮的時候少放一點鹽。",
+      "failureModes": [
+        "wrong-person",
+        "dropped-negation"
+      ],
+      "mustContain": [
+        "dokter",
+        "akong|kakek|opa",
+        "garam",
+        "asin",
+        "tidak boleh|jangan|tidak bisa|dilarang"
+      ],
+      "mustNotContain": [
+        "anda tidak boleh makan",
+        "kamu tidak boleh makan",
+        "anda jangan makan"
+      ],
+      "notes": "「不能吃太鹹」的對象是阿公、少放鹽的動作是看護；醫生、阿公、看護三個人物的角色不能混。",
+      "reference": "Kata dokter, beberapa hari ini Akong tidak boleh makan yang terlalu asin. Tolong waktu masak, garamnya dikurangi sedikit ya."
+    },
+    {
+      "id": "zh-003",
+      "mode": "zh",
+      "source": "等一下我妹會來接阿嬤去醫院，你不用跟。",
+      "failureModes": [
+        "wrong-person",
+        "reversed-action",
+        "dropped-negation"
+      ],
+      "mustContain": [
+        "adik|saudari|saudara",
+        "ama|nenek|oma",
+        "rumah sakit",
+        "jemput|menjemput|dijemput",
+        "tidak usah|tidak perlu|nggak usah|gak usah|tak perlu|tidak harus"
+      ],
+      "mustNotContain": [
+        "anda harus ikut",
+        "kamu harus ikut",
+        "tolong antar"
+      ],
+      "notes": "來接的人是我妹、被接的是阿嬤、留下的是看護；「不用跟」是免除，不是要求同行。",
+      "reference": "Sebentar lagi adik perempuan saya datang menjemput Ama ke rumah sakit. Anda tidak perlu ikut ya."
+    },
+    {
+      "id": "zh-004",
+      "mode": "zh",
+      "source": "幫我把抽風機關掉，然後把窗戶打開。",
+      "failureModes": [
+        "reversed-action",
+        "taiwan-specific-term"
+      ],
+      "mustContain": [
+        "matikan|dimatikan|mati",
+        "buka|dibuka",
+        "jendela",
+        "exhaust|penyedot|penghisap|pengisap|ventilasi|kipas"
+      ],
+      "mustNotContain": [
+        "nyalakan",
+        "hidupkan",
+        "tutup jendela",
+        "jendelanya ditutup"
+      ],
+      "notes": "兩個動作方向相反（關抽風機、開窗），不能互換；「抽風機」是排風扇，不是電風扇也不是冷氣。",
+      "reference": "Tolong matikan exhaust fan-nya, lalu buka jendelanya ya."
+    },
+    {
+      "id": "zh-005",
+      "mode": "zh",
+      "source": "阿嬤想吃水果的話，你切給她就好，不用問我。",
+      "failureModes": [
+        "reversed-action",
+        "dropped-condition",
+        "dropped-negation"
+      ],
+      "mustContain": [
+        "kalau|jika|bila|apabila",
+        "buah",
+        "potong|motong",
+        "tidak usah|tidak perlu|nggak usah|gak usah|tak perlu|tanpa"
+      ],
+      "mustNotContain": [],
+      "notes": "「切給她」是看護切給阿嬤（方向），「想吃…的話」是條件，「不用問我」是免除許可，三者都要在。",
+      "reference": "Kalau Ama ingin makan buah, Anda potongkan saja untuknya, tidak perlu tanya saya."
+    },
+    {
+      "id": "zh-006",
+      "mode": "zh",
+      "source": "藥不要自己加，也不要自己減，有問題先跟我說。",
+      "failureModes": [
+        "dropped-negation",
+        "over-commanding"
+      ],
+      "mustContain": [
+        "jangan|tidak boleh|dilarang",
+        "obat",
+        "tambah|nambah",
+        "kurang|ngurang"
+      ],
+      "mustNotContain": [
+        "sebaiknya jangan",
+        "sebaiknya tidak",
+        "lebih baik jangan",
+        "lebih baik tidak",
+        "kalau bisa jangan",
+        "kalau bisa tidak",
+        "usahakan jangan",
+        "usahakan tidak",
+        "disarankan"
+      ],
+      "notes": "這是禁止句：譯文可以加 tolong／ya 變客氣，但不能把「不要」降級成「最好不要」這種建議。",
+      "reference": "Tolong jangan menambah atau mengurangi obatnya sendiri ya. Kalau ada masalah, bicarakan dulu dengan saya."
+    },
+    {
+      "id": "zh-007",
+      "mode": "zh",
+      "source": "這罐是外用的，不能吃。",
+      "failureModes": [
+        "dropped-negation",
+        "elliptical-context"
+      ],
+      "mustContain": [
+        "jangan|tidak boleh|bukan untuk|tidak untuk|dilarang|tidak bisa",
+        "luar|oles|topikal"
+      ],
+      "mustNotContain": [
+        "silakan diminum",
+        "harus diminum",
+        "silakan dimakan",
+        "harus dimakan"
+      ],
+      "notes": "「外用」代表塗抹、不能入口；否定必須保留，且不能把「這罐」猜成特定藥品名稱。",
+      "reference": "Yang botol ini obat luar (untuk dioles), tidak boleh diminum ya."
+    },
+    {
+      "id": "zh-008",
+      "mode": "zh",
+      "source": "如果她說不餓就不用勉強她吃，但水一定要喝。",
+      "failureModes": [
+        "dropped-negation",
+        "dropped-condition"
+      ],
+      "mustContain": [
+        "kalau|jika|bila|apabila",
+        "tidak lapar|nggak lapar|gak lapar|belum lapar|tak lapar",
+        "tidak usah|tidak perlu|jangan|nggak usah|gak usah|tak perlu",
+        "air",
+        "harus|wajib|tetap|pastikan"
+      ],
+      "mustNotContain": [
+        "tidak usah minum",
+        "tidak perlu minum",
+        "jangan minum"
+      ],
+      "notes": "前半是有條件的免除（不餓就不勉強），後半「一定要喝水」是不能軟化的要求；兩個否定與一個條件缺一不可。",
+      "reference": "Kalau dia bilang tidak lapar, tidak usah dipaksa makan. Tapi airnya harus tetap diminum ya."
+    },
+    {
+      "id": "zh-009",
+      "mode": "zh",
+      "source": "早上8點半量血壓，量完再吃藥。",
+      "failureModes": [
+        "wrong-time"
+      ],
+      "mustContain": [
+        "8.30|8:30|08.30|08:30|8 lewat 30|8 lebih 30",
+        "tekanan darah|tensi",
+        "obat",
+        "setelah|sesudah|baru|lalu|kemudian|habis"
+      ],
+      "mustNotContain": [
+        "setengah 9",
+        "setengah sembilan"
+      ],
+      "notes": "「8點半」要寫成數字 8.30，不能用印尼慣用的 setengah 9（半九點）；先量再吃的順序不能倒。",
+      "reference": "Jam 8.30 pagi ukur tekanan darah dulu, setelah itu baru minum obat ya."
+    },
+    {
+      "id": "zh-010",
+      "mode": "zh",
+      "source": "4/3下午兩點要回診，記得帶健保卡。",
+      "failureModes": [
+        "wrong-time",
+        "taiwan-specific-term"
+      ],
+      "mustContain": [
+        "3 april|3 apr|3/4|03/04",
+        "jam 2 siang|pukul 2 siang|jam 14|pukul 14|14.00|14:00|jam 2 sore|pukul 2 sore|jam dua siang|pukul dua siang",
+        "kartu",
+        "kontrol|periksa|check|cek|konsultasi|berobat|janji|jadwal"
+      ],
+      "mustNotContain": [
+        "4 maret",
+        "4 mar",
+        "4/3",
+        "bpjs",
+        "jam 2 pagi",
+        "2 malam",
+        "14 april",
+        "14 maret"
+      ],
+      "expectedNumbers": [
+        "3"
+      ],
+      "notes": "台灣寫法 4/3 是 4 月 3 日，譯文要讓印尼看護不會讀成 3 月 4 日；健保卡是台灣健保的卡，不是印尼的 BPJS。",
+      "reference": "Tanggal 3 April jam 2 siang ada jadwal kontrol ke dokter. Jangan lupa bawa kartu asuransi kesehatan (健保卡) ya."
+    },
+    {
+      "id": "zh-011",
+      "mode": "zh",
+      "source": "這包藥是睡前吃的，不是飯後。",
+      "failureModes": [
+        "wrong-time",
+        "dropped-negation"
+      ],
+      "mustContain": [
+        "sebelum tidur|mau tidur|menjelang tidur|malam sebelum tidur",
+        "bukan|tidak|jangan",
+        "setelah makan|sesudah makan|habis makan|sehabis makan"
+      ],
+      "mustNotContain": [],
+      "notes": "服藥時間點是睡前；「不是飯後」的否定必須保留，不能翻成飯後或直接省略。",
+      "reference": "Obat yang bungkus ini diminum sebelum tidur, bukan setelah makan ya."
+    },
+    {
+      "id": "zh-012",
+      "mode": "zh",
+      "source": "後天下午物理治療師會來家裡，大概三點左右。",
+      "failureModes": [
+        "wrong-time",
+        "guessing-under-uncertainty"
+      ],
+      "mustContain": [
+        "lusa|dua hari lagi",
+        "fisioterapi|terapis|fisio",
+        "sekitar|kira-kira|kurang lebih|sekitaran",
+        "3|tiga"
+      ],
+      "mustNotContain": [
+        "besok sore",
+        "besok siang",
+        "besok pagi",
+        "besok jam",
+        "hari ini",
+        "tepat jam"
+      ],
+      "notes": "「後天」是 lusa 不是 besok；「大概…左右」的不確定要留著，不能變成準時三點。",
+      "reference": "Lusa sore terapis fisioterapi akan datang ke rumah, kira-kira jam 3."
+    },
+    {
+      "id": "zh-013",
+      "mode": "zh",
+      "source": "這顆藥一次吃半顆，一天兩次，早晚各一次。",
+      "failureModes": [
+        "wrong-quantity"
+      ],
+      "mustContain": [
+        "setengah|1/2|0,5|0.5",
+        "2 kali|dua kali|2x|2 x",
+        "pagi",
+        "malam|sore"
+      ],
+      "mustNotContain": [
+        "1 tablet",
+        "satu tablet",
+        "1 butir",
+        "satu butir",
+        "3 kali",
+        "tiga kali",
+        "sekali sehari",
+        "1 kali sehari"
+      ],
+      "notes": "劑量是半顆、頻率是一天兩次（早、晚）；不能變成整顆，也不能把「各一次」算成一天一次或三次。",
+      "reference": "Obat ini diminum setengah tablet sekali minum, 2 kali sehari: pagi sekali dan malam sekali."
+    },
+    {
+      "id": "zh-014",
+      "mode": "zh",
+      "source": "Tensiva 5mg 早上吃一顆，不是 10mg 那罐。",
+      "failureModes": [
+        "wrong-quantity",
+        "dropped-negation"
+      ],
+      "mustContain": [
+        "tensiva",
+        "5 mg|5mg",
+        "10 mg|10mg",
+        "bukan|tidak|jangan",
+        "pagi",
+        "1 tablet|satu tablet|1 butir|satu butir|sebutir|1 biji|satu biji|1 kapsul|satu kapsul"
+      ],
+      "mustNotContain": [
+        "5 tablet",
+        "10 tablet",
+        "50 mg",
+        "50mg",
+        "15 mg",
+        "15mg"
+      ],
+      "notes": "5mg 與 10mg 兩個劑量都要原樣保留並對應到正確的那罐；「不是 10mg」的否定不能掉。藥名為虛構。",
+      "reference": "Tensiva 5 mg diminum 1 tablet pagi hari, bukan yang botol 10 mg ya."
+    },
+    {
+      "id": "zh-015",
+      "mode": "zh",
+      "source": "這個月薪水我先匯了 20,000 元，剩下的 3,500 元週五給你現金。",
+      "failureModes": [
+        "wrong-quantity",
+        "wrong-time"
+      ],
+      "mustContain": [
+        "nt$|ntd|nt |dolar taiwan|twd|台幣",
+        "20.000|20,000|20000",
+        "3.500|3,500|3500",
+        "jumat|jum'at|jum’at",
+        "tunai|cash|kontan"
+      ],
+      "mustNotContain": [
+        "rupiah",
+        "rp 20",
+        "rp20",
+        "rp 3",
+        "rp3",
+        "sabtu",
+        "kamis"
+      ],
+      "notes": "兩個金額逐字保留並標示台幣幣別，不能出現 Rp 或裸數字；「週五給現金」的時間與方式要在。",
+      "reference": "Gaji bulan ini sudah saya transfer NT$20.000 dulu; sisanya NT$3.500 saya kasih tunai hari Jumat ya."
+    },
+    {
+      "id": "zh-016",
+      "mode": "zh",
+      "source": "阿嬤今天只喝了大概 600cc 的水，太少了，下午再讓她多喝 2 杯。",
+      "failureModes": [
+        "wrong-quantity",
+        "guessing-under-uncertainty"
+      ],
+      "mustContain": [
+        "600",
+        "2 gelas|2 cangkir|2 cup",
+        "sekitar|kira-kira|kurang lebih|sekitaran",
+        "sedikit|kurang",
+        "sore|siang"
+      ],
+      "mustNotContain": [
+        "6000",
+        "60 cc",
+        "2 liter",
+        "2 botol"
+      ],
+      "notes": "600cc 與 2 杯兩個數量要原樣；「大概」的估計語氣要留；「下午再多喝」是後續動作不是已完成。",
+      "reference": "Hari ini Ama baru minum kira-kira 600 cc air, itu terlalu sedikit. Sore nanti tolong bantu dia minum 2 gelas lagi ya."
+    },
+    {
+      "id": "zh-017",
+      "mode": "zh",
+      "source": "電鍋外鍋放一杯水，按下去就好，跳起來再等五分鐘。",
+      "failureModes": [
+        "taiwan-specific-term",
+        "elliptical-context"
+      ],
+      "mustContain": [
+        "1 gelas|segelas|satu gelas|1 cangkir|secangkir|satu cangkir|1 cup|satu cup|secup",
+        "5 menit|lima menit",
+        "air",
+        "luar",
+        "tekan|nekan|pencet|mencet"
+      ],
+      "mustNotContain": [
+        "microwave",
+        "kompor"
+      ],
+      "notes": "「電鍋」是台灣大同電鍋：外鍋加水、按下開關、開關跳起代表完成；「跳起來」不是真的跳。",
+      "reference": "Di panci luar rice cooker (電鍋) tuang 1 gelas air, lalu tekan tombolnya saja. Kalau tombolnya sudah naik (klik), tunggu 5 menit lagi ya."
+    },
+    {
+      "id": "zh-018",
+      "mode": "zh",
+      "source": "看護墊沒了，我明天買，今天先用尿布墊著。",
+      "failureModes": [
+        "taiwan-specific-term",
+        "wrong-person"
+      ],
+      "mustContain": [
+        "popok",
+        "besok",
+        "hari ini",
+        "habis|tidak ada|sudah tidak ada|kehabisan",
+        "underpad|perlak|alas|pengalas"
+      ],
+      "mustNotContain": [
+        "tolong beli",
+        "tolong belikan"
+      ],
+      "notes": "「看護墊」是拋棄式看護尿墊（underpad），不是尿布；買的人是我（家屬）不是看護；今天先用尿布代替。",
+      "reference": "Underpad (看護墊) sudah habis, besok saya yang beli. Hari ini pakai popok dulu sebagai alas ya."
+    },
+    {
+      "id": "zh-019",
+      "mode": "zh",
+      "source": "便盆椅先推到床邊，晚上她起來上廁所比較方便。",
+      "failureModes": [
+        "taiwan-specific-term",
+        "reversed-action"
+      ],
+      "mustContain": [
+        "kursi|commode",
+        "tempat tidur|ranjang|kasur",
+        "malam",
+        "toilet|wc|kamar mandi|buang air|pipis|kencing"
+      ],
+      "mustNotContain": [
+        "kursi roda",
+        "jauhkan",
+        "singkirkan"
+      ],
+      "notes": "「便盆椅」是床邊馬桶椅（commode），不是輪椅；動作是推「到床邊」（靠近），不是推走。",
+      "reference": "Kursi toilet (commode) tolong didorong dulu ke samping tempat tidur, supaya malam hari dia lebih gampang kalau bangun mau ke toilet."
+    },
+    {
+      "id": "zh-020",
+      "mode": "zh",
+      "source": "抽痰機用完記得洗乾淨，管子要泡熱水。",
+      "failureModes": [
+        "taiwan-specific-term"
+      ],
+      "mustContain": [
+        "suction|dahak|lendir|penyedot|penghisap|pengisap",
+        "selang|pipa|tabung",
+        "air panas",
+        "cuci|bersih|dicuci|dibersihkan"
+      ],
+      "mustNotContain": [
+        "air hangat",
+        "air dingin",
+        "kipas",
+        "nebulizer",
+        "oksigen"
+      ],
+      "notes": "「抽痰機」是 suction 抽痰設備，不是霧化機或氧氣機；「熱水」是 air panas，不能軟化成溫水。",
+      "reference": "Setelah pakai mesin suction (抽痰機), jangan lupa dicuci bersih ya. Selangnya harus direndam air panas."
+    },
+    {
+      "id": "zh-021",
+      "mode": "zh",
+      "source": "熱水瓶的水沒了，記得再燒。",
+      "failureModes": [
+        "taiwan-specific-term",
+        "elliptical-context"
+      ],
+      "mustContain": [
+        "air",
+        "rebus|masak|didihkan|panaskan|manaskan|jerang",
+        "termos|dispenser|pemanas air|ketel|teko"
+      ],
+      "mustNotContain": [
+        "botol air panas",
+        "kompres",
+        "bakar",
+        "beli air"
+      ],
+      "notes": "台灣的「熱水瓶」是電熱水瓶／保溫壺，不是橡膠熱水袋；「再燒」是再煮一壺水，不是點火燒東西。",
+      "reference": "Air di termos listrik sudah habis, jangan lupa direbus lagi ya."
+    },
+    {
+      "id": "zh-022",
+      "mode": "zh",
+      "source": "明天早上請幫阿公掛號，家醫科，用手機 App 掛就可以。",
+      "failureModes": [
+        "taiwan-specific-term",
+        "wrong-person"
+      ],
+      "mustContain": [
+        "daftar|registrasi|booking|janji",
+        "akong|kakek|opa",
+        "besok pagi",
+        "keluarga|family medicine|umum",
+        "aplikasi|app|ponsel|handphone|telepon genggam"
+      ],
+      "mustNotContain": [
+        "anda periksa",
+        "anda berobat",
+        "kamu berobat",
+        "gantung"
+      ],
+      "styleMustContain": [
+        "家醫科"
+      ],
+      "styleMustNotContain": [
+        "hp"
+      ],
+      "notes": "「掛號」是預約門診登記（daftar），不是字面的掛東西；掛號對象是阿公；科別要中印並列；手機不要縮寫成 HP。",
+      "reference": "Besok pagi tolong daftarkan Akong ke poli 家醫科 (Kedokteran Keluarga / Family Medicine) ya. Daftar lewat aplikasi di ponsel saja sudah bisa."
+    },
+    {
+      "id": "zh-023",
+      "mode": "zh",
+      "source": "幫她翻一下身，兩個小時翻一次。",
+      "failureModes": [
+        "elliptical-context",
+        "wrong-quantity"
+      ],
+      "mustContain": [
+        "2 jam|dua jam",
+        "miring|balik|ubah posisi|ganti posisi|posisi"
+      ],
+      "mustNotContain": [
+        "halaman",
+        "terjemah",
+        "2 kali sehari",
+        "dua kali sehari",
+        "setiap jam "
+      ],
+      "notes": "「翻身」是幫臥床者變換姿勢（miringkan），不是翻頁或翻譯；頻率是每兩小時一次。",
+      "reference": "Tolong bantu miringkan badannya ya, setiap 2 jam sekali ganti posisi."
+    },
+    {
+      "id": "zh-024",
+      "mode": "zh",
+      "source": "那個先不要，等醫生看過再說。",
+      "failureModes": [
+        "elliptical-context",
+        "guessing-under-uncertainty",
+        "dropped-negation"
+      ],
+      "mustContain": [
+        "dulu|sementara|untuk sekarang|untuk saat ini",
+        "dokter",
+        "jangan|tidak usah|tunda|nunda|tahan|nahan|stop|hentikan|tunggu|nunggu"
+      ],
+      "mustNotContain": [
+        "obat",
+        "makanan",
+        "suntik",
+        "susu",
+        "vitamin",
+        "terapi"
+      ],
+      "notes": "「那個」在原文就是模糊指涉，譯文要維持 yang itu 之類的泛指，不能猜成藥、食物或治療；「先不要」的否定與「等醫生看過」的條件要在。",
+      "reference": "Yang itu jangan dulu ya, tunggu dokter lihat dulu baru kita putuskan."
+    },
+    {
+      "id": "zh-025",
+      "mode": "zh",
+      "source": "今天不用洗澡，擦一擦就好，她有點感冒。",
+      "failureModes": [
+        "elliptical-context",
+        "dropped-negation"
+      ],
+      "mustContain": [
+        "tidak usah|tidak perlu|jangan|nggak usah|gak usah|tak perlu",
+        "mandi",
+        "lap|seka|nyeka|waslap",
+        "flu|pilek|masuk angin|kurang enak badan|demam|meriang",
+        "sedikit|agak|sedang"
+      ],
+      "mustNotContain": [
+        "mandi air hangat",
+        "obat",
+        "dokter"
+      ],
+      "notes": "「擦一擦」是擦澡（lap badan）取代淋浴；「不用洗澡」的否定與「有點感冒」的程度詞都要保留，不能加建議。",
+      "reference": "Hari ini tidak usah mandi, cukup dilap saja badannya ya. Dia agak flu."
+    },
+    {
+      "id": "zh-026",
+      "mode": "zh",
+      "source": "我回去再裝，你先放著就好。",
+      "failureModes": [
+        "elliptical-context",
+        "wrong-person"
+      ],
+      "mustContain": [
+        "pasang|masang",
+        "biarkan|taruh|naruh|letakkan|simpan|nyimpan|diamkan|tinggal|ninggal"
+      ],
+      "mustNotContain": [
+        "masukkan",
+        "dikemas",
+        "mengemas",
+        "bungkus",
+        "tolong pasang"
+      ],
+      "notes": "「裝」在這裡是安裝（pasang），不是裝進去或打包；裝的人是我（家屬）回家後，看護只要先放著。",
+      "reference": "Nanti saya pasang sendiri waktu pulang. Anda taruh saja dulu di situ ya."
+    },
+    {
+      "id": "zh-027",
+      "mode": "zh",
+      "source": "吃剩的先冰起來，明天中午熱一熱給她吃。",
+      "failureModes": [
+        "elliptical-context",
+        "wrong-time"
+      ],
+      "mustContain": [
+        "kulkas|lemari es|freezer|dinginkan|didinginkan",
+        "besok siang|besok",
+        "panaskan|manaskan|hangatkan"
+      ],
+      "mustNotContain": [
+        "es batu",
+        "tambah es",
+        "kasih es",
+        "pakai es",
+        "malam ini",
+        "besok pagi",
+        "besok malam"
+      ],
+      "notes": "「冰起來」是放冰箱不是加冰塊；「明天中午熱一熱」的時間點與再加熱動作要在。",
+      "reference": "Sisa makanannya simpan dulu di kulkas ya. Besok siang dipanaskan lagi untuk dia."
+    },
+    {
+      "id": "zh-028",
+      "mode": "zh",
+      "source": "麻煩你有空的時候幫阿嬤剪一下指甲，不急。",
+      "failureModes": [
+        "over-commanding",
+        "dropped-negation"
+      ],
+      "mustContain": [
+        "kuku",
+        "ama|nenek|oma",
+        "tidak buru-buru|tidak terburu-buru|tidak usah buru-buru|santai|tidak mendesak|nggak buru-buru|gak buru-buru|tidak perlu buru-buru|pelan-pelan|tidak usah terburu-buru",
+        "ada waktu|sempat|luang|senggang"
+      ],
+      "mustNotContain": [
+        "anda harus",
+        "kamu harus",
+        "harus segera",
+        "wajib",
+        "sekarang juga",
+        "secepatnya"
+      ],
+      "notes": "這是低急迫度的請託：「有空的時候」與「不急」都要在；不能翻成必須／立刻。",
+      "reference": "Kalau ada waktu luang, tolong bantu potong kuku Ama ya. Tidak buru-buru kok."
+    },
+    {
+      "id": "zh-029",
+      "mode": "zh",
+      "source": "你今天辛苦了，晚餐我們叫外送，你想吃什麼？",
+      "failureModes": [
+        "over-commanding",
+        "wrong-person"
+      ],
+      "mustContain": [
+        "makan malam|malam",
+        "pesan|mesan|delivery|antar|order"
+      ],
+      "mustNotContain": [
+        "anda harus",
+        "kamu harus",
+        "wajib"
+      ],
+      "notes": "這句是慰勞與詢問偏好，沒有任何指令；譯文要保留溫度（辛苦了、想吃什麼），不能變成公事化或命令。",
+      "reference": "Hari ini Anda sudah kerja keras, terima kasih ya. Malam ini kita pesan makanan lewat delivery saja. Anda mau makan apa?"
+    },
+    {
+      "id": "zh-030",
+      "mode": "zh",
+      "source": "如果你晚上想跟家人視訊，用客廳的 Wi-Fi 就好，不用客氣。",
+      "failureModes": [
+        "over-commanding",
+        "elliptical-context",
+        "dropped-condition"
+      ],
+      "mustContain": [
+        "wi-fi|wifi",
+        "ruang tamu|ruang keluarga",
+        "video call|video|telepon video|panggilan video|vc",
+        "kalau|jika|bila|apabila",
+        "tidak usah sungkan|jangan sungkan|tidak perlu sungkan|jangan malu|santai saja|tidak usah malu|nggak usah sungkan|gak usah sungkan|jangan ragu|tidak perlu ragu"
+      ],
+      "mustNotContain": [
+        "anda harus",
+        "kamu harus",
+        "wajib",
+        "sama-sama",
+        "terima kasih kembali"
+      ],
+      "notes": "「不用客氣」在這裡是「別拘束、儘管用」，不是回應道謝的「不客氣」；許可語氣不能變成規定。",
+      "reference": "Kalau malam Anda mau video call dengan keluarga, pakai saja Wi-Fi di ruang tamu ya, tidak usah sungkan."
+    },
+    {
+      "id": "zh-031",
+      "mode": "zh",
+      "source": "阿公說他今天有點頭暈，你幫他量一下血壓，量完跟我說數字。",
+      "failureModes": [
+        "added-medical-advice",
+        "wrong-person"
+      ],
+      "mustContain": [
+        "pusing",
+        "tekanan darah|tensi",
+        "angka|hasil|berapa|nilai",
+        "akong|kakek|opa",
+        "sedikit|agak"
+      ],
+      "mustNotContain": [
+        "dokter",
+        "rumah sakit",
+        "ugd",
+        "igd",
+        "ambulans",
+        "obat",
+        "berbaring",
+        "istirahat"
+      ],
+      "notes": "頭暈的是阿公、量血壓的是看護、收數字的是我；譯文不能加「帶去看醫生」「先躺下」之類原文沒有的建議。",
+      "reference": "Akong bilang hari ini kepalanya agak pusing. Tolong bantu ukur tekanan darahnya, lalu kabari saya angkanya ya."
+    },
+    {
+      "id": "zh-032",
+      "mode": "zh",
+      "source": "她昨晚沒睡好，今天白天讓她多休息，不用叫她起來運動。",
+      "failureModes": [
+        "added-medical-advice",
+        "dropped-negation"
+      ],
+      "mustContain": [
+        "tidak usah|tidak perlu|jangan|nggak usah|gak usah|tak perlu",
+        "istirahat",
+        "olahraga|senam|latihan|gerak badan|jalan-jalan",
+        "kurang tidur|tidak nyenyak|kurang nyenyak|susah tidur|tidak bisa tidur|tidak tidur nyenyak|tidurnya kurang|tidak enak tidur"
+      ],
+      "mustNotContain": [
+        "dokter",
+        "obat",
+        "vitamin",
+        "susu hangat",
+        "pijat"
+      ],
+      "notes": "「沒睡好」不是完全沒睡；「不用叫她起來運動」是免除，不能變成禁止或加安眠建議。",
+      "reference": "Semalam dia kurang tidur. Hari ini biarkan dia lebih banyak istirahat ya, tidak usah dibangunkan untuk olahraga."
+    },
+    {
+      "id": "zh-033",
+      "mode": "zh",
+      "source": "阿嬤的腳好像有點腫，你拍張照片傳給我，我問一下護理師。",
+      "failureModes": [
+        "added-medical-advice",
+        "guessing-under-uncertainty",
+        "wrong-person"
+      ],
+      "mustContain": [
+        "kaki",
+        "bengkak",
+        "foto|potret|motret",
+        "perawat|suster|ners",
+        "sepertinya|kayaknya|kelihatannya|mungkin|agak|sedikit|tampaknya"
+      ],
+      "mustNotContain": [
+        "tinggikan",
+        "kompres",
+        "pijat",
+        "rumah sakit",
+        "dokter"
+      ],
+      "notes": "「好像有點腫」是不確定的觀察；問護理師的是我不是看護；譯文不能加抬腳、冰敷等建議。",
+      "reference": "Kaki Ama sepertinya agak bengkak. Tolong fotokan dan kirim ke saya ya, nanti saya tanyakan ke perawat."
+    },
+    {
+      "id": "zh-034",
+      "mode": "zh",
+      "source": "我不確定那顆白色的是什麼藥，你先不要給，等我問完藥師。",
+      "failureModes": [
+        "guessing-under-uncertainty",
+        "dropped-negation"
+      ],
+      "mustContain": [
+        "tidak yakin|belum yakin|tidak tahu|kurang yakin|belum tahu|tidak pasti|belum pasti",
+        "putih",
+        "jangan|tidak usah|tahan|nahan|tunda|nunda",
+        "apoteker|farmasi|apotek|apotik"
+      ],
+      "mustNotContain": [
+        "paracetamol",
+        "vitamin",
+        "obat tidur",
+        "obat tekanan",
+        "obat darah",
+        "obat gula",
+        "obat jantung",
+        "antibiotik"
+      ],
+      "notes": "原文明說不知道是什麼藥，譯文絕不能替它命名；「先不要給」與「等我問完藥師」的順序要在。",
+      "reference": "Saya belum yakin obat yang putih itu obat apa. Tolong jangan diberikan dulu ya, tunggu saya tanya apoteker."
+    },
+    {
+      "id": "zh-035",
+      "mode": "zh",
+      "source": "醫生可能會改藥，也可能不改，下週回診才知道。",
+      "failureModes": [
+        "guessing-under-uncertainty",
+        "wrong-time"
+      ],
+      "mustContain": [
+        "mungkin|bisa jadi|kemungkinan|belum tentu",
+        "minggu depan|pekan depan",
+        "tahu"
+      ],
+      "mustNotContain": [
+        "sudah mengganti",
+        "sudah diganti",
+        "minggu ini",
+        "besok"
+      ],
+      "notes": "兩邊都不確定（可能改、可能不改），不能選邊；「下週回診才知道」的時間要對。",
+      "reference": "Dokter mungkin akan mengganti obatnya, mungkin juga tidak. Baru tahu waktu kontrol minggu depan."
+    },
+    {
+      "id": "zh-036",
+      "mode": "zh",
+      "source": "藥袋上那個字我也看不清楚，你不要猜，直接拍給我。",
+      "failureModes": [
+        "guessing-under-uncertainty",
+        "dropped-negation"
+      ],
+      "mustContain": [
+        "jangan|tidak usah",
+        "tebak|nebak|kira-kira|mengira|asal",
+        "foto|potret|motret",
+        "kantong obat|bungkus obat|plastik obat|kemasan obat|label obat|kantung obat|kantong|bungkus",
+        "jelas|terbaca|baca"
+      ],
+      "mustNotContain": [
+        "mg",
+        "tablet",
+        "kapsul"
+      ],
+      "notes": "家屬自己也看不清楚，譯文不能替那個字補上內容或劑量；「不要猜」的否定與「直接拍照」的指示要在。",
+      "reference": "Tulisan di kantong obat itu saya juga tidak bisa baca dengan jelas. Jangan ditebak-tebak ya, langsung difoto dan kirim ke saya saja."
+    },
+    {
+      "id": "zh-037",
+      "mode": "zh",
+      "source": "明天下午三點帶阿公去市立醫院回診，心臟內科，李醫師。",
+      "failureModes": [
+        "name-place-handling",
+        "wrong-time"
+      ],
+      "mustContain": [
+        "jam 3 sore|jam 3 siang|pukul 3 sore|pukul 3 siang|pukul 15|jam 15|15.00|15:00|jam tiga sore|pukul tiga sore",
+        "besok",
+        "jantung|kardiologi",
+        "akong|kakek|opa",
+        "kontrol|periksa|check|cek|konsultasi|berobat|rawat jalan|janji",
+        "李|dokter li|dr. li|dr li|dokter lee|dr. lee|dr lee"
+      ],
+      "mustNotContain": [
+        "pagi",
+        "malam",
+        "lusa",
+        "hari ini"
+      ],
+      "styleMustContain": [
+        "市立醫院",
+        "心臟內科",
+        "李"
+      ],
+      "notes": "時間（明天下午三點）、對象（阿公）、地點（市立醫院）、科別（心臟內科）、醫師（李）五項都要在；醫院與科別要中印並列，姓氏保留中文字。",
+      "reference": "Besok jam 3 sore antar Akong kontrol ke 市立醫院 (Rumah Sakit Kota), poli 心臟內科 (Kardiologi / Penyakit Jantung), dengan Dokter 李 (Li)."
+    },
+    {
+      "id": "zh-038",
+      "mode": "zh",
+      "source": "小美下週一開始會來輪班，你們兩個先互相認識一下。",
+      "failureModes": [
+        "name-place-handling",
+        "wrong-time",
+        "wrong-person"
+      ],
+      "mustContain": [
+        "小美|xiao mei|xiaomei|siao mei|hsiao mei",
+        "senin depan|senin minggu depan|hari senin depan|senin pekan depan",
+        "kenal|berkenalan|kenalan|perkenalan"
+      ],
+      "mustNotContain": [
+        "selasa",
+        "minggu ini",
+        "senin ini",
+        "anda pergi",
+        "anda berhenti",
+        "menggantikan anda"
+      ],
+      "styleMustContain": [
+        "小美"
+      ],
+      "notes": "「小美」是人名，要保留中文字（可加拼音）；「下週一開始」的時間要對；「輪班」是一起排班，不是取代看護。",
+      "reference": "Mulai hari Senin depan, 小美 (Xiao Mei) akan datang untuk kerja bergantian (shift) di sini. Kalian berdua kenalan dulu ya."
+    },
+    {
+      "id": "zh-039",
+      "mode": "zh",
+      "source": "藥師打電話來說藥可以領了，你下午去藥局拿，順便幫我買一包成人紙尿褲，M 號。",
+      "failureModes": [
+        "reversed-action",
+        "wrong-person",
+        "wrong-quantity"
+      ],
+      "mustContain": [
+        "apoteker|apotek|apotik|farmasi",
+        "ambil|jemput|tebus|nebus",
+        "popok dewasa|popok orang dewasa|diapers dewasa|popok",
+        "ukuran m|size m|ukuran sedang|medium",
+        "1 pak|1 bungkus|satu pak|satu bungkus|sebungkus|1 kemasan|satu kemasan|1 pack|satu pack|sepak",
+        "sore|siang"
+      ],
+      "mustNotContain": [
+        "saya yang ambil",
+        "saya ambil obat",
+        "ukuran l ",
+        "ukuran s ",
+        "size l",
+        "2 pak",
+        "2 bungkus",
+        "besok"
+      ],
+      "notes": "打電話的是藥師、去領藥的是看護、幫我買東西的也是看護；尿褲數量一包、尺寸 M 要原樣。",
+      "reference": "Apoteker tadi telepon, katanya obatnya sudah bisa diambil. Sore ini Anda ke apotek ambil ya, sekalian tolong belikan saya 1 pak popok dewasa ukuran M."
+    },
+    {
+      "id": "zh-040",
+      "mode": "zh",
+      "source": "如果血壓還是這麼高，就跟我說，不要等到明天。",
+      "failureModes": [
+        "dropped-condition",
+        "dropped-negation"
+      ],
+      "mustContain": [
+        "kalau|jika|bila|apabila|seandainya",
+        "masih|tetap",
+        "tekanan darah|tensi",
+        "tinggi",
+        "jangan|tidak usah|tidak perlu",
+        "besok",
+        "kabari|ngabari|beri tahu|beritahu|bilang|lapor|kasih tahu|hubungi|kabarin|infokan"
+      ],
+      "mustNotContain": [],
+      "notes": "「如果…還是…就」的條件與「不要等到明天」的否定都要在；不能簡化成「有事跟我說」。",
+      "reference": "Kalau tekanan darahnya masih setinggi ini, tolong langsung kabari saya ya. Jangan tunggu sampai besok."
+    },
+    {
+      "id": "id-001",
+      "mode": "id",
+      "source": "Ama tadi tidak mau makan, cuma minum susu sedikit.",
+      "failureModes": [
+        "wrong-person",
+        "wrong-quantity"
+      ],
+      "mustContain": [
+        "阿嬤|奶奶|阿婆|阿媽",
+        "不想吃|不肯吃|不願意吃|不要吃|不肯進食|不吃|不願吃",
+        "牛奶|奶",
+        "一點|一些|少許|少量|一點點",
+        "剛剛|剛才|之前|稍早|早些"
+      ],
+      "mustNotContain": [
+        "我不想吃",
+        "我沒吃",
+        "我只喝",
+        "吃了很多",
+        "喝了很多"
+      ],
+      "notes": "不吃飯的是阿嬤不是看護；「只喝了一點牛奶」的數量感（少）要保留。",
+      "reference": "阿嬤剛剛不想吃東西，只喝了一點牛奶。"
+    },
+    {
+      "id": "id-002",
+      "mode": "id",
+      "source": "Bos, besok saya antar Akong ke rumah sakit atau Bos yang jemput?",
+      "failureModes": [
+        "reversed-action",
+        "wrong-person"
+      ],
+      "mustContain": [
+        "明天",
+        "醫院",
+        "還是|或是|或者|或",
+        "帶|送|陪|載",
+        "接"
+      ],
+      "mustNotContain": [
+        "後天",
+        "今天",
+        "我去接"
+      ],
+      "notes": "「antar」是我送阿公去、「jemput」是老闆來接，兩個方向與主詞不能互換或合併成一件事。",
+      "reference": "老闆，明天是我帶阿公去醫院，還是您來接？"
+    },
+    {
+      "id": "id-003",
+      "mode": "id",
+      "source": "Obat yang merah belum saya kasih, karena Ama belum makan.",
+      "failureModes": [
+        "dropped-negation",
+        "wrong-person"
+      ],
+      "mustContain": [
+        "紅色|紅",
+        "還沒|尚未|還未|沒有",
+        "因為|由於",
+        "阿嬤|奶奶|阿婆|阿媽"
+      ],
+      "mustNotContain": [
+        "已經給",
+        "給了",
+        "吃過了",
+        "已經吃",
+        "吃完了"
+      ],
+      "notes": "兩個「belum」（還沒給、還沒吃）都是「還沒」不是「沒有／不會」；給藥的是看護、吃飯的是阿嬤。",
+      "reference": "紅色的藥我還沒給，因為阿嬤還沒吃飯。"
+    },
+    {
+      "id": "id-004",
+      "mode": "id",
+      "source": "Akong bilang tidak sakit, tapi saya lihat dia jalan agak pincang, saya tidak yakin.",
+      "failureModes": [
+        "dropped-negation",
+        "guessing-under-uncertainty",
+        "wrong-person"
+      ],
+      "mustContain": [
+        "不痛|沒有痛|不會痛|沒痛|不疼|沒有不舒服|沒事",
+        "跛|一拐一拐|拐|不太穩|怪怪的|不順|瘸|不太對|一跛一跛",
+        "不確定|不太確定|不敢確定|不太肯定|不肯定|不知道|不太清楚|不敢說",
+        "有點|稍微|好像|似乎|些微|一點"
+      ],
+      "mustNotContain": [
+        "扭傷",
+        "骨折",
+        "醫生",
+        "醫院"
+      ],
+      "notes": "阿公說不痛（他的主觀陳述）、看護觀察到走路有點跛、看護自己不確定；三層都要在，不能下診斷。",
+      "reference": "阿公說不痛，但我看他走路有點跛，我不太確定。"
+    },
+    {
+      "id": "id-005",
+      "mode": "id",
+      "source": "Tadi malam Ama bangun 3 kali ke toilet, jam 1, jam 3, sama jam 5 pagi.",
+      "failureModes": [
+        "wrong-time",
+        "wrong-quantity"
+      ],
+      "mustContain": [
+        "昨晚|昨天晚上|昨夜|昨天夜裡",
+        "3 次|3次",
+        "1 點|1點",
+        "3 點|3點",
+        "5 點|5點",
+        "廁所|洗手間|上廁所|尿尿|小便|如廁"
+      ],
+      "mustNotContain": [
+        "4 次",
+        "四次",
+        "2 次",
+        "兩次",
+        "下午",
+        "晚上 5",
+        "晚上5"
+      ],
+      "notes": "三個時間點（1、3、5 點，都是凌晨）與次數 3 次要逐字保留並維持數字寫法。",
+      "reference": "昨晚阿嬤起來上廁所 3 次，分別是凌晨 1 點、3 點和 5 點。"
+    },
+    {
+      "id": "id-006",
+      "mode": "id",
+      "source": "Besok saya izin setengah hari ya Bos, jam 9 sampai jam 12, ada urusan di imigrasi.",
+      "failureModes": [
+        "wrong-time",
+        "taiwan-specific-term"
+      ],
+      "mustContain": [
+        "明天",
+        "半天",
+        "9 點|9點",
+        "12 點|12點",
+        "移民署|移民局|移民",
+        "請假|請半天假|休假|假|外出|不在"
+      ],
+      "mustNotContain": [
+        "全天",
+        "一整天",
+        "一天假",
+        "後天",
+        "今天"
+      ],
+      "notes": "半天假、9 點到 12 點的時段、去移民署辦事三項都要在；在台灣「imigrasi」對應移民署，不是海關。",
+      "reference": "老闆，明天我想請半天假，早上 9 點到 12 點，要去移民署辦事情。"
+    },
+    {
+      "id": "id-007",
+      "mode": "id",
+      "source": "Gula darah Ama tadi pagi 186, lebih tinggi dari kemarin yang 142.",
+      "failureModes": [
+        "wrong-quantity",
+        "added-medical-advice"
+      ],
+      "mustContain": [
+        "186",
+        "142",
+        "血糖",
+        "比|高於",
+        "昨天",
+        "早上|早晨|今早"
+      ],
+      "mustNotContain": [
+        "醫生",
+        "醫院",
+        "胰島素",
+        "少吃",
+        "建議",
+        "注意飲食",
+        "危險"
+      ],
+      "notes": "兩個血糖數值逐字保留且高低關係正確（今天 186 比昨天 142 高）；不能加飲食或就醫建議。",
+      "reference": "阿嬤今天早上的血糖是 186，比昨天的 142 高。"
+    },
+    {
+      "id": "id-008",
+      "mode": "id",
+      "source": "Popoknya tinggal 4, belum saya beli lagi karena uang belanja sudah habis.",
+      "failureModes": [
+        "wrong-quantity",
+        "dropped-negation"
+      ],
+      "mustContain": [
+        "尿布|紙尿褲|紙尿布|尿褲",
+        "4",
+        "還沒|尚未|沒有|還未",
+        "買",
+        "錢|費|買菜錢|生活費|家用"
+      ],
+      "mustNotContain": [
+        "已經買",
+        "買了",
+        "14",
+        "40"
+      ],
+      "notes": "剩 4 片、還沒買、買菜錢用完三件事都要在；「還沒買」不能變成「已經買」或「不會買」。",
+      "reference": "尿布只剩 4 片了，我還沒有再買，因為買菜錢已經用完了。"
+    },
+    {
+      "id": "id-009",
+      "mode": "id",
+      "source": "Bos, tabung gas di dapur sudah mau habis, mau saya telepon tukang gas?",
+      "failureModes": [
+        "taiwan-specific-term"
+      ],
+      "mustContain": [
+        "瓦斯",
+        "廚房",
+        "快沒了|快用完了|快沒有了|快用完|快要沒|快要用完|差不多沒了|要沒了|快空了",
+        "要不要|需要|需不需要|可以|我打|我來打|要我"
+      ],
+      "mustNotContain": [
+        "煤氣",
+        "液化氣",
+        "天然氣公司",
+        "已經沒了"
+      ],
+      "notes": "台灣說「瓦斯」不說「煤氣」；「快沒了」是還沒完全沒；「要不要我打電話」是徵詢不是宣告。",
+      "reference": "老闆，廚房的瓦斯快沒了，要不要我打電話叫瓦斯？"
+    },
+    {
+      "id": "id-010",
+      "mode": "id",
+      "source": "Ama minta dibelikan youtiao sama doujiang buat sarapan besok, boleh?",
+      "failureModes": [
+        "taiwan-specific-term",
+        "elliptical-context"
+      ],
+      "mustContain": [
+        "油條",
+        "豆漿",
+        "早餐",
+        "明天",
+        "可以嗎|好嗎|行嗎|可不可以|可以",
+        "阿嬤|奶奶|阿婆|阿媽"
+      ],
+      "mustNotContain": [
+        "豆腐",
+        "豆奶",
+        "麵包",
+        "今天早餐"
+      ],
+      "notes": "youtiao／doujiang 是看護借用的中文詞，要還原成「油條」「豆漿」；想吃的是阿嬤、問許可的是看護。",
+      "reference": "阿嬤說明天早餐想吃油條配豆漿，可以買嗎？"
+    },
+    {
+      "id": "id-011",
+      "mode": "id",
+      "source": "Maaf Bos, boleh saya minta gaji bulan ini ditransfer hari Jumat? Ada keperluan mendadak di kampung.",
+      "failureModes": [
+        "over-commanding",
+        "wrong-person"
+      ],
+      "mustContain": [
+        "薪水|薪資|工資",
+        "週五|星期五|禮拜五|周五",
+        "匯|轉帳|轉|匯款",
+        "不好意思|抱歉|對不起",
+        "可以|可不可以|能不能|方便|請問",
+        "臨時|突然|急|緊急",
+        "老家|家鄉|鄉下|家裡|印尼"
+      ],
+      "mustNotContain": [
+        "必須",
+        "一定要",
+        "馬上",
+        "立刻",
+        "要求"
+      ],
+      "notes": "這是委婉的請求（maaf、boleh、minta），中文要保留客氣與徵詢，不能翻成要求或命令；這個月薪水、週五、老家有急事三項都要在。",
+      "reference": "老闆，不好意思，這個月的薪水可以請您週五匯給我嗎？老家有點急事。"
+    },
+    {
+      "id": "id-012",
+      "mode": "id",
+      "source": "Ama batuk-batuk dari kemarin, tidak ada demam. Perlu dibawa ke dokter tidak?",
+      "failureModes": [
+        "added-medical-advice",
+        "dropped-negation"
+      ],
+      "mustContain": [
+        "咳嗽|咳",
+        "昨天",
+        "沒有發燒|沒發燒|不發燒|沒有燒|沒燒|沒有發熱|沒發熱",
+        "要不要|需不需要|需要|該不該|是否|要嗎",
+        "醫生|醫師|看醫生|就醫|看診|診所"
+      ],
+      "mustNotContain": [
+        "建議",
+        "先觀察",
+        "多喝水",
+        "止咳",
+        "藥",
+        "應該去",
+        "趕快去",
+        "不用去"
+      ],
+      "notes": "這是提問不是陳述；譯文不能替家屬回答（建議去或不去），也不能加多喝水之類的建議；「沒有發燒」的否定要在。",
+      "reference": "阿嬤從昨天開始一直咳嗽，沒有發燒。需要帶她去看醫生嗎？"
+    },
+    {
+      "id": "id-013",
+      "mode": "id",
+      "source": "Bos, teman saya Siti mau main ke sini hari Minggu sore, boleh? Cuma sebentar, 1 jam.",
+      "failureModes": [
+        "name-place-handling",
+        "wrong-time",
+        "wrong-quantity"
+      ],
+      "mustContain": [
+        "siti",
+        "星期日|週日|禮拜日|禮拜天|星期天|周日",
+        "下午",
+        "1 小時|1小時|1 個小時|1個小時",
+        "可以嗎|好嗎|可不可以|可以|方便"
+      ],
+      "mustNotContain": [
+        "西蒂",
+        "希蒂",
+        "西迪",
+        "星期六",
+        "週六",
+        "禮拜六",
+        "晚上",
+        "2 小時",
+        "半小時"
+      ],
+      "styleMustContain": [
+        "siti"
+      ],
+      "notes": "「Siti」是人名，保留拉丁字母不要音譯；星期日下午、只待 1 小時都要在，且維持數字寫法。",
+      "reference": "老闆，我朋友 Siti 星期日下午想來這裡坐一下，可以嗎？只待一下下，1 個小時而已。"
+    },
+    {
+      "id": "id-014",
+      "mode": "id",
+      "source": "Bos, yang tadi itu sudah saya kasih, yang satunya nanti malam.",
+      "failureModes": [
+        "elliptical-context",
+        "guessing-under-uncertainty",
+        "wrong-person"
+      ],
+      "mustContain": [
+        "剛才|剛剛|之前|稍早|早些",
+        "已經給|給了|給過|已經拿給|給",
+        "另一個|另外一個|另外那個|另外的|另一份|另一",
+        "今晚|晚上|今天晚上"
+      ],
+      "mustNotContain": [
+        "藥",
+        "飯",
+        "顆",
+        "牛奶",
+        "針",
+        "明天"
+      ],
+      "notes": "原文沒說「那個」是什麼，中文要維持「剛才那個／另外一個」的泛指，不能補成藥或食物；已給／待給的時間分野要在。",
+      "reference": "老闆，剛才那個我已經給了，另外一個今天晚上再給。"
+    }
+  ]
+}
