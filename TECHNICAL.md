@@ -646,3 +646,22 @@ To improve usability for employers and Indonesian caregivers, system commands us
 - **Use Flash-Lite for text translation**: rejected after production-style examples showed meaning-changing errors for household actions and objects. Keeping all final translation paths on Flash is simpler and safer than adding fragile routing rules.
 - **Use one cheap model for all tasks**: rejected because audio transcription and photo OCR have higher safety risk than short text translation.
 - **Replace every Gemini path at once**: rejected because the reported quality gap is limited to text translation; changing audio and photo together would enlarge the safety and rollback surface without evidence.
+
+## 外部呼叫逾時與資源上限預算
+
+為避免背景任務卡死在 LINE 下載或模型重試、進而超出 Cloudflare Workers `waitUntil` 約 30 秒上限或 LINE `replyToken` 有效時間（實務約 30–60 秒），各外部呼叫與串流下載採明確預算配置：
+
+| 階段 / 元件 | 逾時或資源上限 | 失敗行為與註記 |
+| --- | --- | --- |
+| LINE 內容下載（`src/line/contentClient.ts`） | `CONTENT_FETCH_TIMEOUT_MS = 10,000 ms`（含讀 body）；`MAX_CONTENT_BYTES = 10 MB` | 先看 `Content-Length`，並於 `ReadableStream` 邊讀邊數超過即 `cancel`；回 `null`，由既有 handler 回雙語「無法取得語音／照片」 |
+| Gemini `callGemini`（`src/gemini/client.ts`） | `GEMINI_TOTAL_BUDGET_MS = 15,000 ms`（含所有重試）；`GEMINI_MIN_ATTEMPT_MS = 3,000 ms`；`RETRY_DELAY_MS = 500 ms`；`MAX_RETRIES = 2` | 單一 `AbortController` 控總預算；重試前檢查扣掉退避後是否還有 `>= 3s`，不足則記錄 `gemini_retry_skipped_budget` 並提早結束交由上層 fallback |
+| OpenAI text（`src/openai/client.ts`） | `OPENAI_TIMEOUT_MS = 15,000 ms` | 單次請求逾時即回 `null`，交由 `providerRouter` fallback 至下一家 provider |
+| Cloudflare `waitUntil` 執行視窗 | 約 30 秒（平台非同步背景額度） | 語音流程串接 `下載 (<=10s) + 逐字稿 + 翻譯`；超過將無法執行到 LINE reply，必須靠單段上限把風險壓在視窗內 |
+| LINE `replyToken` 效期 | 約 30–60 秒（LINE 官方僅能使用一次且具時效） | 目前回覆統一走 `replyMessage`，若前置總時間過長導致 reply 失敗會觸發既有告警；語音兩段 Gemini 總時間與 push fallback 列為後續追蹤 |
+
+### Design Decisions & Rejected Alternatives
+
+- **單一總預算 `AbortController`＋最低剩餘嘗試門檻（不每次重試重置 15 秒）**：若 429/503 重試每次重新計時 15 秒，兩次重試最壞可拖到 45 秒以上，直接超過 `waitUntil` 視窗與 `replyToken` 效期；共用單一 `deadline` 並在等退避前檢查是否還有至少 `3s`，才能同時保留首輪完整 15 秒與避免發出注定被秒砍的重試。
+- **`ReadableStream` 邊讀邊算上限（不只檢查 `Content-Length`）**：chunked 傳輸可能沒有 `Content-Length` 或標頭不可信；邊讀邊累計並在超限時立即 `reader.cancel()`，可避免大檔把 Worker 128 MB 記憶體吃光才拒絕。
+- **尚未強制總串接 push fallback**：本次不更動 `audioHandler` / `photoHandler` 回覆機制，保持既有的 `replyToken` 行為與雙語錯誤文案不變，降低跨 handler 改動風險。
+
