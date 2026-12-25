@@ -145,4 +145,84 @@ describe("photoGuard（Issue #72）", () => {
     expect(result.chargeable).toBe(false)
     expect(result.failureType).toBe("missing_section")
   })
+
+  it("印尼文翻譯出現原文沒有的數字時，應在譯文前加雙語警告並列出該數字", () => {
+    const text = buildText("每次 500mg", "50mg sekali minum", "藥量 500mg", "無")
+
+    const result = applyPhotoGuard(text, FALLBACK)
+
+    expect(result.chargeable).toBe(true)
+    expect(result.failureType).toBe("number_mismatch")
+    expect(result.mismatchedSections).toEqual(["translation"])
+    expect(result.text).toContain(
+      "印尼文翻譯：\n⚠️ Angka berikut tidak ditemukan di teks asli: 50."
+    )
+    expect(result.text).toContain("50mg sekali minum")
+    expect(result.text).toContain("中文摘要：\n藥量 500mg")
+    expect(result.text).toContain("印尼文翻譯的數字與辨識原文不一致，請家屬協助確認。")
+  })
+
+  it("中文摘要與印尼文翻譯同時數字不一致時，應同時標記兩段並各自保護", () => {
+    const text = buildText("每次 500mg", "50mg", "藥量 250mg", "無")
+
+    const result = applyPhotoGuard(text, FALLBACK)
+
+    expect(result.chargeable).toBe(true)
+    expect(result.failureType).toBe("number_mismatch")
+    expect(result.mismatchedSections).toEqual(["summary", "translation"])
+    expect(result.text).toContain("⚠️ Angka berikut tidak ditemukan di teks asli: 50.")
+    expect(result.text).toContain("摘要中的數字與辨識原文不一致")
+    expect(result.text).not.toContain("藥量 250mg")
+  })
+
+  it("原文用中文數字（每日三次、一次一顆）而印尼文譯文用阿拉伯數字時，應比對通過", () => {
+    const text = buildText(
+      "每日三次，一次一顆",
+      "3 kali sehari, 1 tablet sekali minum",
+      "每日三次、每次一顆",
+      "無"
+    )
+
+    const result = applyPhotoGuard(text, FALLBACK)
+
+    expect(result.text).toBe(text)
+    expect(result.chargeable).toBe(true)
+    expect(result.failureType).toBeUndefined()
+  })
+
+  it("0.125 或 0,125 應解析為小數 0.125，不得被吃成整數 125", () => {
+    const mismatchDot = applyPhotoGuard(
+      buildText("每次 0.125mg", "0.125mg", "藥量 125mg", "無"),
+      FALLBACK
+    )
+    expect(mismatchDot.failureType).toBe("number_mismatch")
+    expect(mismatchDot.mismatchedSections).toEqual(["summary"])
+
+    const mismatchComma = applyPhotoGuard(
+      buildText("每次 0,125mg", "125mg", "藥量 0,125mg", "無"),
+      FALLBACK
+    )
+    expect(mismatchComma.failureType).toBe("number_mismatch")
+    expect(mismatchComma.mismatchedSections).toEqual(["translation"])
+
+    const crossMatch = applyPhotoGuard(
+      buildText("每次 0.125mg", "0,125mg", "藥量 0.125mg", "無"),
+      FALLBACK
+    )
+    expect(crossMatch.failureType).toBeUndefined()
+
+    // 整數部分超過 3 位的 1234.567 不得當成千分位吃成 1234567
+    const nonThousand = applyPhotoGuard(
+      buildText("編號 1234.567", "1234.567", "編號 1234567", "無"),
+      FALLBACK
+    )
+    expect(nonThousand.failureType).toBe("number_mismatch")
+
+    // 寫法一致的千分位 1.000 維持比對通過
+    const sameThousand = applyPhotoGuard(
+      buildText("總量 1.000", "1.000", "總量 1.000", "無"),
+      FALLBACK
+    )
+    expect(sameThousand.failureType).toBeUndefined()
+  })
 })

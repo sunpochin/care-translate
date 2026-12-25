@@ -7,6 +7,10 @@ export const AUDIO_UNAVAILABLE_MESSAGE =
   "Maaf, saat ini tidak dapat memproses pesan suara. Silakan gunakan pesan teks.\n抱歉，目前無法處理語音訊息，請改用文字傳送。"
 export const AUDIO_UNRECOGNIZABLE_MESSAGE =
   "Maaf, tidak dapat mengenali isi pesan suara ini. Silakan coba lagi, atau kirim pesan teks.\n抱歉，無法辨識這段語音內容，請再說一次，或改用文字傳送。"
+// 語音逐字稿只有數字（例如「500」「2 x 1」）時的回覆前綴：數字不分語言，直接原樣回覆比交給模型「翻譯」安全，
+// 模型可能自作主張補上單位或改寫數字；以前這種逐字稿被判成 unknown 後直接回「無法辨識」，劑量資訊就默默消失了。
+export const AUDIO_NUMERIC_ONLY_PREFIX =
+  "Pesan suara hanya berisi angka (angka tidak diterjemahkan, harap periksa langsung):\n語音內容只有數字（數字不翻譯，請直接確認）："
 export const AUDIO_TOO_LONG_MESSAGE =
   "Maaf, pesan suara terlalu panjang. Silakan kirim pesan suara di bawah 60 detik, atau kirim pesan teks langsung.\n抱歉，語音訊息太長，請改傳 60 秒以內的語音，或直接用文字傳送。"
 export const PHOTO_UNAVAILABLE_MESSAGE =
