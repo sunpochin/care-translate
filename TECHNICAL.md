@@ -76,6 +76,16 @@ Audio messages longer than 60 seconds are rejected using LINE metadata before fe
 
 Photo receipt replies use a minimal visible `。` text message with a Quick Reply button instead of the previous long instruction text. LINE requires Quick Reply to be attached to a message object, and real LINE clients may hide zero-width-only text messages with their buttons, so the tiny visible punctuation is the smallest reliable anchor found for keeping the `Baca Teks / 讀取文字` button visible.
 
+## 額度層 D1 失敗必須告警（2026-12 正式 D1 缺表事件）
+
+2026-12-26 盤點時發現正式 D1 只有 `tenants` 與 `usage_logs`，缺 `wallets`、`credit_ledger`、`usage_events` 等 8 張表（`schema.sql` 從未對正式庫套用）。結果是 `checkQuota` 的 D1 查詢一律失敗、走「預設放行」，`incrementQuotaUsage` 寫帳本也一律失敗，等於非白名單租戶不受任何額度控管，而兩個 `catch` 只寫 `safeLog`（又被 0.1 採樣丟掉大半），沒有任何人知道。
+
+- **資料層**：已在使用者同意後對正式 D1 套用 `schema.sql`（全部 `IF NOT EXISTS`／`INSERT OR IGNORE`，既有資料不變），並先記下 D1 Time Travel bookmark 作為回滾點。
+- **程式層**：兩個 `catch` 改成呼叫 `src/ops/alert.ts` 的 `sendThrottledAlert`，同一類失敗 15 分鐘只推播一則。只有真的送達才寫節流鍵（同金絲雀的去重理由）；沒有 KV 時照樣送出。
+- **為什麼仍然放行而不是擋下**：擋下的代價是看護在照護對話中途拿不到翻譯，這是安全問題；少扣幾天額度只是收入問題。決定維持 fail-open，但不能再靜默。
+- **為什麼要節流**：缺表時每一則訊息都會失敗，不節流會用 Push API 把 LINE 官方帳號的月訊息額度燒光，之後金流對帳告警反而發不出去。金流告警每一筆都要人工處理，故意不走節流。
+- **不做的（後續）**：部署前自動檢查 schema 版本的 gate；不依賴 LINE 的備援告警通道。
+
 ## Webhook 模組拆分（Issue #51）
 
 `src/routes/webhook.ts` 原本一個檔就扛下路由、簽章驗證、白名單、指令攔截與文字／語音／照片三條流程，導致每個 PAYG issue 都改同一個檔、互相衝突。這次把它拆成「路由層 + 一個 handler 目錄」，**純搬移、不改任何對外行為**：同樣的 webhook payload 走出來的回覆內容、扣量時機與告警條件都與拆分前一致。

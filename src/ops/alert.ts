@@ -27,3 +27,39 @@ export const sendAlert = async (summary: string, env: Env): Promise<boolean> => 
     return false
   }
 }
+
+export const ALERT_THROTTLE_SECONDS = 15 * 60
+const ALERT_THROTTLE_KEY_PREFIX = "alert-throttle:"
+
+// 給「每則訊息都可能觸發」的告警用（例如 D1 缺表時每一則翻譯都會失敗）：
+// 不節流的話，一次故障就會用 Push API 把 LINE 官方帳號的月訊息額度燒光，之後真正要人工處理的告警反而發不出去。
+// 同一個 throttleKey 在視窗內只送一則。只有「真的送達」才寫節流鍵，理由同 canary.ts：
+// 送不出去卻記成已告警，會把接下來整個視窗的告警都靜音。
+// 讀不到 KV 時寧可多送也不要靜音；金流這類每一筆都要人工處理的告警不要走這支。
+export const sendThrottledAlert = async (
+  throttleKey: string,
+  summary: string,
+  env: Env
+): Promise<boolean> => {
+  const key = `${ALERT_THROTTLE_KEY_PREFIX}${throttleKey}`
+  if (env.BOT_KV) {
+    try {
+      if ((await env.BOT_KV.get(key)) === "1") {
+        safeLog({ type: "alert_throttled", detail: throttleKey })
+        return false
+      }
+    } catch {
+      safeLog({ type: "alert_throttle_read_failed" })
+    }
+  }
+
+  const delivered = await sendAlert(summary, env)
+  if (delivered && env.BOT_KV) {
+    try {
+      await env.BOT_KV.put(key, "1", { expirationTtl: ALERT_THROTTLE_SECONDS })
+    } catch {
+      safeLog({ type: "alert_throttle_write_failed" })
+    }
+  }
+  return delivered
+}
