@@ -266,4 +266,21 @@ describe("callGemini", () => {
     const requestBody = JSON.parse(fetchSpy.mock.calls[0]![1].body as string)
     expect(requestBody.contents[0].parts).toEqual([{ text: "prompt" }])
   })
+
+  it("sends the Gemini API key in the x-goog-api-key header rather than the URL query string", async () => {
+    const fetchSpy = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        candidates: [{ content: { parts: [{ text: "hasil" }] } }]
+      })
+    })
+    vi.stubGlobal("fetch", fetchSpy)
+
+    await callGemini("prompt", "secret-gemini-key-123")
+
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit]
+    expect(url).not.toContain("key=")
+    expect(url).not.toContain("secret-gemini-key-123")
+    expect((init.headers as Record<string, string>)["x-goog-api-key"]).toBe("secret-gemini-key-123")
+  })
 })

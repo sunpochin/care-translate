@@ -646,3 +646,20 @@ To improve usability for employers and Indonesian caregivers, system commands us
 - **Use Flash-Lite for text translation**: rejected after production-style examples showed meaning-changing errors for household actions and objects. Keeping all final translation paths on Flash is simpler and safer than adding fragile routing rules.
 - **Use one cheap model for all tasks**: rejected because audio transcription and photo OCR have higher safety risk than short text translation.
 - **Replace every Gemini path at once**: rejected because the reported quality gap is limited to text translation; changing audio and photo together would enlarge the safety and rollback surface without evidence.
+
+## 隱私遮罩、金鑰標頭化與 Webhook 去重硬化
+
+1. **LINE ID log 遮罩（`src/privacy/logGuard.ts`、`src/webhook/eventAccess.ts`、`src/auth/quota.ts`）**：
+   - 新增 `maskLineId(id)`：長度 `>= 9` 的 LINE ID 只保留前綴字母與末四碼（如 `U***cd12`），短字串僅留 `U***`。足夠在同一段 `wrangler tail` 追蹤同一位使用者／群組，但無法拿來反查或呼叫 LINE API。
+   - 拒絕不加 salt 的 hash（對已知 ID 仍可直接暴力比對），也避免引入額外 secret 專門維護 log salt。
+2. **Gemini API key 改走 `x-goog-api-key` header（`src/gemini/client.ts`）**：
+   - 從 `?key=` URL query 移到 request header，避免錯誤訊息、代理與觀測工具因紀錄 URL 而外洩金鑰；同步移除測試環境對 URL query 帶 key 的依賴。
+3. **驗簽後的 JSON 解析防護（`src/routes/webhook.ts`）**：
+   - `JSON.parse(rawBody)` 與 `Array.isArray(body.events)` 檢查改為明確捕獲並回傳 HTTP `400`（記錄 `webhook_invalid_json`／`webhook_invalid_body`），不再讓損毀 payload 丟出未捕獲例外冒成 `500` 混入伺服器故障告警。
+4. **`webhookEventId` 去重保護（`src/webhook/eventDedupe.ts`、`src/routes/webhook.ts`）**：
+   - 在授權閘門通過後、於 `waitUntil` 背景工作內以 `BOT_KV` 鍵 `webhook-event:<eventId>`（TTL 24 小時）做去重，記錄 LINE 重送時是否帶 `deliveryContext.isRedelivery`。
+   - **執行順序取捨（先寫標記、再處理）**：因為路由先回 `200` 再進入 `waitUntil`，背景 crash 本來就不會觸發 LINE 重送；若等處理完才標記，LINE 逾時重送在首次請求尚未完成前抵達會造成模型被呼叫兩次、重複產生 LLM 費用，因此選先標記再處理。
+   - **Fail-open**：去重只是省模型成本而非授權邊界；沒有 `BOT_KV` 或 KV 異常時仍放行翻譯，避免 KV 故障中斷照護溝通。
+5. **Follow-up（刻意不在此 PR 修改）**：
+   - 免費額度月重置（`quota.ts` 的 `getCurrentPeriodStart`）目前以 UTC 切月，與每日限流層（`Asia/Taipei`）及加值月上限（`Asia/Taipei`）時區不一致。因屬高風險計費／額度核心且與額度層 PR 鄰近，列為獨立 follow-up 另案處理。
+

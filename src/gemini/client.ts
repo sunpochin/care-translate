@@ -1,3 +1,7 @@
+// 檔案用途：Gemini generateContent API 的薄 adapter，負責逾時、429／503 重試、截斷判定與 token 用量 log。
+// 所在層：src/gemini，是外部模型 API 的呼叫層，不知道 LINE、額度或翻譯流程。
+// 主要關聯：src/translate/providers/gemini.ts 與 scripts/ 下的驗證／跑分腳本透過它呼叫模型；log 一律走 src/privacy/logGuard.ts。
+
 import type { GeminiGenerateContentResponse } from "./types"
 import { safeLog } from "../privacy/logGuard"
 
@@ -21,6 +25,7 @@ export interface GeminiCallOptions {
 
 const requestGemini = (
   endpoint: string,
+  apiKey: string,
   prompt: string,
   signal: AbortSignal,
   inlineDataPart?: GeminiInlineDataPart,
@@ -35,7 +40,9 @@ const requestGemini = (
 
   return fetch(endpoint, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    // API key 放 header 而不是 ?key= query：URL 會被 fetch 錯誤訊息、代理與觀測工具整串記下來，
+    // header 不會出現在這些地方，可避免 key 隨 URL 外洩（Google 官方同樣支援 x-goog-api-key）。
+    headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
     body: JSON.stringify({
       contents: [{ parts }],
       generationConfig: {
@@ -55,13 +62,20 @@ export const callGemini = async (
   inlineDataPart?: GeminiInlineDataPart,
   options: GeminiCallOptions = {}
 ): Promise<string | null> => {
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`
 
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS)
 
   try {
-    let response = await requestGemini(endpoint, prompt, controller.signal, inlineDataPart, options)
+    let response = await requestGemini(
+      endpoint,
+      apiKey,
+      prompt,
+      controller.signal,
+      inlineDataPart,
+      options
+    )
 
     for (
       let attempt = 0;
@@ -70,7 +84,14 @@ export const callGemini = async (
     ) {
       safeLog({ type: "gemini_retry", status: response.status })
       await wait(RETRY_DELAY_MS)
-      response = await requestGemini(endpoint, prompt, controller.signal, inlineDataPart, options)
+      response = await requestGemini(
+        endpoint,
+        apiKey,
+        prompt,
+        controller.signal,
+        inlineDataPart,
+        options
+      )
     }
 
     if (!response.ok) {
