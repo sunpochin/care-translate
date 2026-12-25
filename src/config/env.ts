@@ -16,6 +16,10 @@ export interface Env {
   ALLOWED_GROUP_IDS?: string
   EMERGENCY_CONTACT?: string
   ALERT_LINE_USER_ID?: string
+  // 可選的非 LINE 備援告警通道（Slack／Discord 相容的 incoming webhook URL）。LINE 推播失敗或未設定時才送，
+  // 因為告警與機器人共用 LINE token／月額度，LINE 壞掉時告警也會一起壞。URL 內含寫入權杖，必須用
+  // `wrangler secret put` 設定，不可寫進 wrangler vars，也絕不可出現在 log。
+  ALERT_WEBHOOK_URL?: string
   // 無限使用額度的租戶 ID 名單 (逗號分隔 groupId 或 userId)
   UNLIMITED_TENANT_IDS?: string
   // 用於儲存最近影像的 KV 命名空間

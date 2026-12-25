@@ -1,31 +1,84 @@
-// 檔案用途：把維運告警統一成一則 LINE 推播給開發者，並回報這則告警是否真的送達。
+// 檔案用途：把維運告警統一送給開發者（LINE 推播為主、可選的非 LINE webhook 為備援），並回報這則告警是否真的送達。
 // 所在層：src/ops，是全專案唯一的告警出口；與 src/ops/canary.ts（主動偵測）並列。
-// 主要關聯：包裝 src/line/pushClient.ts，收件人由 Env 的 ALERT_LINE_USER_ID 指定（未設定即不送）；
-// 呼叫端包含三條 webhook handler 的 catch、src/webhook/replyWithAlert.ts、
-// src/translate/providerRouter.ts、src/routes/payment.ts 與 src/ops/canary.ts。
+// 主要關聯：包裝 src/line/pushClient.ts，收件人由 Env 的 ALERT_LINE_USER_ID 指定；備援通道由 ALERT_WEBHOOK_URL 指定
+// （兩者都未設定即不送）。呼叫端包含三條 webhook handler 的 catch、src/webhook/replyWithAlert.ts、
+// src/translate/providerRouter.ts、src/auth/quota.ts（以上走 sendThrottledAlert）、
+// src/routes/payment.ts 與 src/ops/canary.ts（以上刻意直接走 sendAlert）。
 
 import type { Env } from "../config/env"
 import { pushMessage } from "../line/pushClient"
 import { safeLog } from "../privacy/logGuard"
 
-// 回傳「這則告警是否真的送到」。多數呼叫端（webhook 的 catch）不在意結果，忽略即可；
-// 但會依告警結果做決策的呼叫端（src/ops/canary.ts 的去重）必須拿得到，
-// 否則會把「送不出去」誤當成「已通知」而靜音——見 Codex review on #84。
-export const sendAlert = async (summary: string, env: Env): Promise<boolean> => {
-  if (!env.ALERT_LINE_USER_ID) return false
+const ALERT_PREFIX = "⚠️ indo-tw-translate-bot 告警"
 
+// 備援 webhook 的逾時：告警是在 webhook 背景工作或 cron 裡送的，對方卡住時不能把整個 Worker 執行拖到上限；
+// 3 秒對 Discord／Slack 這類 webhook 綽綽有餘，送不到就當失敗，交給節流／金絲雀的「未送達會重試」語意處理。
+export const ALERT_WEBHOOK_TIMEOUT_MS = 3_000
+// Discord content 上限 2000 字元；告警摘要本來就短，截斷只是避免超長時整則被對方拒收。
+const ALERT_WEBHOOK_MAX_CHARS = 1_900
+
+// 只要任一通道有設定就算「有告警通道」；金絲雀用它判斷是否該記 channel_unconfigured。
+export const hasAlertChannel = (env: Env): boolean =>
+  Boolean(env.ALERT_LINE_USER_ID || env.ALERT_WEBHOOK_URL?.trim())
+
+const pushLineAlert = async (text: string, env: Env): Promise<boolean> => {
+  if (!env.ALERT_LINE_USER_ID) return false
   try {
-    const sent = await pushMessage(
-      env.ALERT_LINE_USER_ID,
-      `⚠️ indo-tw-translate-bot 告警\n${summary}`,
-      env.LINE_CHANNEL_ACCESS_TOKEN
-    )
+    const sent = await pushMessage(env.ALERT_LINE_USER_ID, text, env.LINE_CHANNEL_ACCESS_TOKEN)
     safeLog({ type: "alert_sent", status: sent ? 200 : 500 })
     return sent
   } catch {
     safeLog({ type: "alert_send_failed" })
     return false
   }
+}
+
+// 為什麼需要非 LINE 的備援：告警與機器人共用同一把 LINE channel token 與同一份月推播額度，
+// 而最需要告警的時刻（token 過期／被撤、月額度用完）正好也是 LINE 推播必然失敗的時刻。
+// 送出 { text, content } 兩個欄位：Slack 相容 webhook 讀 text、Discord 讀 content，未知欄位兩邊都會忽略，
+// 這樣不需要再多一個「webhook 類型」設定。
+// URL 本身含有寫入權杖，所以任何 log 都只記狀態碼，絕不記 URL。
+const postWebhookAlert = async (text: string, env: Env): Promise<boolean> => {
+  const url = env.ALERT_WEBHOOK_URL?.trim()
+  if (!url) return false
+  // 只接受 https：避免設定打錯（例如漏了 scheme）時把告警明文送去奇怪的地方；不合法就記一筆讓人發現。
+  if (!url.startsWith("https://")) {
+    safeLog({ type: "alert_webhook_invalid_url" })
+    return false
+  }
+
+  const body =
+    text.length > ALERT_WEBHOOK_MAX_CHARS ? `${text.slice(0, ALERT_WEBHOOK_MAX_CHARS)}…` : text
+  // 用 AbortController + setTimeout 而不是 AbortSignal.timeout：兩者在 Workers 都可用，
+  // 但前者能被測試的假計時器控制，逾時行為才有辦法被測到。
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), ALERT_WEBHOOK_TIMEOUT_MS)
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: body, content: body }),
+      signal: controller.signal
+    })
+    safeLog({ type: "alert_webhook_sent", status: response.status })
+    return response.ok
+  } catch {
+    safeLog({ type: "alert_webhook_failed" })
+    return false
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// 回傳「這則告警是否真的送到（任一通道）」。多數呼叫端（webhook 的 catch）不在意結果，忽略即可；
+// 但會依告警結果做決策的呼叫端（src/ops/canary.ts 的去重、sendThrottledAlert 的節流鍵）必須拿得到，
+// 否則會把「送不出去」誤當成「已通知」而靜音——見 Codex review on #84。
+// 備援是「LINE 沒送到才送」而不是每則都雙發：平常只收一則，避免同一事件在兩個地方各響一次；
+// LINE 沒設定時 webhook 就成為唯一通道。
+export const sendAlert = async (summary: string, env: Env): Promise<boolean> => {
+  const text = `${ALERT_PREFIX}\n${summary}`
+  if (await pushLineAlert(text, env)) return true
+  return postWebhookAlert(text, env)
 }
 
 export const ALERT_THROTTLE_SECONDS = 15 * 60
@@ -36,6 +89,7 @@ const ALERT_THROTTLE_KEY_PREFIX = "alert-throttle:"
 // 同一個 throttleKey 在視窗內只送一則。只有「真的送達」才寫節流鍵，理由同 canary.ts：
 // 送不出去卻記成已告警，會把接下來整個視窗的告警都靜音。
 // 讀不到 KV 時寧可多送也不要靜音；金流這類每一筆都要人工處理的告警不要走這支。
+// throttleKey 必須是有限集合（類別＋固定標籤），不可帶使用者內容或 ID，否則既會讓 KV 鍵無限成長、也會失去節流效果。
 export const sendThrottledAlert = async (
   throttleKey: string,
   summary: string,

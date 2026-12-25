@@ -4,7 +4,7 @@
 
 import type { Env } from "../config/env"
 import { safeLog } from "../privacy/logGuard"
-import { sendAlert } from "../ops/alert"
+import { sendThrottledAlert } from "../ops/alert"
 import type { LanguageMode } from "./languageDetect"
 import {
   calculateProviderUnits,
@@ -139,7 +139,13 @@ export const createProviderRouter = (registry: readonly TranslationProvider[]) =
     // 告警內容只帶步驟標籤（text／audio_transcript…），不帶訊息內容，維持 logGuard 的隱私界線。
     safeLog({ type: "translation_chain_exhausted", detail: step })
     if (alertOnExhausted) {
-      await sendAlert(`翻譯全數失敗（${step}）：使用者已收到道歉訊息，請檢查 provider 狀態`, env)
+      // 走節流且以 step 分鍵：provider 掛掉時每一則訊息都會走到這裡，不節流會一則訊息推一則告警；
+      // 分 step 是因為 text 與 audio_transcript 等可能是不同 provider 壞掉，各自至少要通知一次。
+      await sendThrottledAlert(
+        `translation-chain-exhausted:${step}`,
+        `翻譯全數失敗（${step}）：使用者已收到道歉訊息，請檢查 provider 狀態`,
+        env
+      )
     }
 
     return { ok: false, text: null, providerId: null }

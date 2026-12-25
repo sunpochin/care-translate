@@ -45,6 +45,11 @@
     }
   },
 
+  // 選填 secret（不列入 required，沒設也能部署）：
+  //   ALERT_LINE_USER_ID：維運告警的 LINE 收件人。
+  //   ALERT_WEBHOOK_URL：非 LINE 備援告警通道（Slack／Discord 相容 webhook，https://）。LINE token 或月額度
+  //     出問題時告警會跟機器人一起失效，這條才收得到。URL 即權杖，只能用 `npx wrangler secret put` 設定，
+  //     不要放進上面的 vars。
   // 部署前強驗證必填之 Secret 名稱
   "secrets": {
     "required": [
