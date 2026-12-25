@@ -14,7 +14,7 @@
 
 ## ⚠️ 立即行動：這份改動不會回頭處理「已經在跑」的既有 staging Worker
 
-把設定檔換成 placeholder，**不會**讓 Cloudflare 上已經部署好的 `indo-tw-translate-bot-staging` Worker 自動改用新設定或停止運作。Cloudflare 部署失敗時會繼續跑「上一次成功部署」的版本——如果舊版還綁著正式 D1／KV，在重新部署之前：
+把設定檔換成 placeholder，**不會**讓 Cloudflare 上已經部署好的 `bahasa-tw-bot-staging` Worker 自動改用新設定或停止運作。Cloudflare 部署失敗時會繼續跑「上一次成功部署」的版本——如果舊版還綁著正式 D1／KV，在重新部署之前：
 
 - **現有的 staging bot（LINE 上那個測試帳號）目前打字、傳語音、傳照片，實際上可能仍在寫正式資料庫**。
 - 這段期間請避免主動在 staging bot 上操作（尤其是任何會扣量、加值或動帳本的動作）；如果不打算馬上跑完下面的步驟，建議先到 Cloudflare Dashboard 暫停該 staging Worker，或者把 staging LINE 官方帳號的 webhook 網址暫時關閉／改指到別處，直到你準備好完成下面步驟並重新部署。
@@ -100,3 +100,18 @@ npx wrangler kv key list --binding BOT_KV | grep "<tenant 或 date 的關鍵字>
 `wrangler.jsonc` 的 `env.staging` 已經把 D1／KV 換成明顯打不通的 placeholder（不再與正式環境共用同一組 ID），但這只解決「**之後新的部署**悄悄誤寫正式資料」的風險，**不等於 staging 已經隔離完成、也不等於現在跑的 staging bot 就安全**——見上面「立即行動」，Cloudflare 上已經部署的那個 Worker 仍然綁著正式 D1／KV，直到你完成上面步驟 1-4、把兩個真實 ID 換上去並成功重新部署為止。
 
 在完成上面的步驟、把 ID 交給 agent 換掉 placeholder，並且完成「步驟 5：驗證資料層真的隔離了」之前，`AGENTS.md`、`TECHNICAL.md` 與 `docs/payment/newebpay-prepaid.md` 裡「staging 不得驗證資料變更」的禁令**繼續有效**——光是把 ID 換成真實值，還不能證明兩層資源真的各自獨立、沒有互相污染，必須實際跑過步驟 5 的 D1／KV 雙重驗證後，才能把那些禁令改寫成「staging 現在可以驗證資料變更」。
+
+## GitHub Actions 自動部署的前置條件（目前尚未設定）
+
+`.github/workflows/deploy-staging.yml` 會在 `staging` 分支 CI 通過後，用 `wrangler deploy --env staging` 部署到 **`bahasa-tw-bot-staging`**（名稱取自 `wrangler.jsonc.example` 的 `env.staging.name`，必須跟 Cloudflare 上實際的 staging Worker 同名；名稱不一致時 wrangler 會把它當成新 Worker 建立（沒有 secrets、沒有 LINE webhook，或卡在必填 secrets 而失敗），真正在跑的 staging Worker 都不會更新）。
+
+這個 workflow 需要以下 GitHub secrets（repository secrets，或 `staging` environment secrets 皆可），**目前四個都還沒有設定**，必須由使用者本人到 GitHub repo 的 Settings → Secrets and variables → Actions 新增；agent 不代填，也不把任何值寫進檔案或 PR：
+
+| Secret 名稱                 | 用途                                                         |
+| --------------------------- | ------------------------------------------------------------ |
+| `CLOUDFLARE_API_TOKEN`      | 讓 CI 有權限部署 Worker（建議只給 Workers Scripts 編輯權限） |
+| `STAGING_KV_NAMESPACE_ID`   | 步驟 3 建立的 staging 專屬 KV namespace id                   |
+| `STAGING_D1_DATABASE_ID`    | 步驟 1 建立的 staging 專屬 D1 database id                    |
+| `STAGING_PUBLIC_APP_ORIGIN` | staging Worker 的對外網址（付款連結用，不能填正式站網址）    |
+
+缺任何一個時 workflow 會直接失敗（fail-loud），不會悄悄跳過。另外遠端目前沒有 `staging` 分支，所以這個 workflow 現在不會被觸發；就算之後補齊 secrets，上面「目前狀態」段落的資料寫入禁令仍然要等步驟 5 驗證通過才能解除。
