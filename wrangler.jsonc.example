@@ -4,7 +4,10 @@
 
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "indo-tw-translate-bot",
+  // Worker 名稱必須與 Cloudflare 上「已經存在、已設好 secrets 與 LINE webhook」的 Worker 一致：
+  // wrangler deploy 找不到同名 Worker 時會把它當成新 Worker 建立（沒有 secrets、沒有 webhook；或卡在必填 secrets 而失敗），
+  // 舊 Worker 則繼續跑舊版，看起來部署成功、實際上線上沒變。自行 fork 部署時可改成自己的名稱。
+  "name": "bahasa-tw-bot",
   "main": "src/index.ts",
   "compatibility_date": "2026-07-01",
 
@@ -76,7 +79,8 @@
   // Staging 測試環境設定（獨立於正式環境，避免開發測試干擾第一線看護）
   "env": {
     "staging": {
-      "name": "indo-tw-translate-bot-staging",
+      // 同上：須對齊實際的 staging Worker 名稱，否則 CI（deploy-staging.yml）會另建一個未設定的 Worker。
+      "name": "bahasa-tw-bot-staging",
 
       // staging 明確不跑金絲雀，避免 API 成本與告警重複。空陣列是為了不依賴 wrangler 的繼承規則。
       "triggers": {
@@ -107,7 +111,7 @@
       "d1_databases": [
         {
           "binding": "DB",
-          "database_name": "indo-tw-translate-bot-staging",
+          "database_name": "bahasa-tw-bot-staging",
           "database_id": "<YOUR_STAGING_D1_DATABASE_ID>"
         }
       ]

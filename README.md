@@ -163,7 +163,7 @@ npx wrangler d1 execute bahasa-bot-db --remote --file=./src/db/schema.sql
 
 ## 疑難排解
 
-用 `npx wrangler tail indo-tw-translate-bot --format pretty` 即時看 production log，再叫對方傳一則訊息，觀察下面這些 checkpoint log 出現到哪一步：
+用 `npx wrangler tail bahasa-tw-bot --format pretty` 即時看 production log，再叫對方傳一則訊息，觀察下面這些 checkpoint log 出現到哪一步：
 
 文字訊息：`gemini_call_start` → `gemini_call_end` / `gemini_api_error` / `gemini_retry` / `gemini_timeout` / `gemini_fetch_error` / `gemini_empty_response` → `line_reply_start` → `webhook_reply_sent`。
 

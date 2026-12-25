@@ -1,4 +1,4 @@
-# 檔案用途：staging 分支的 CI 通過後，自動從 wrangler.jsonc.example 組出 wrangler.jsonc 並部署到 Cloudflare Worker 的 staging 環境（indo-tw-translate-bot-staging）。
+# 檔案用途：staging 分支的 CI 通過後，自動從 wrangler.jsonc.example 組出 wrangler.jsonc 並部署到 Cloudflare Worker 的 staging 環境（bahasa-tw-bot-staging）。
 # 所在層：.github/workflows；與 ci.yml 並列。
 # 主要關聯：部署目標對應 wrangler.jsonc.example 的 env.staging；因公開 repo 不追蹤 wrangler.jsonc，需透過 GitHub Secrets 注入 staging 資源 ID 與 CLOUDFLARE_API_TOKEN。
 
@@ -58,7 +58,10 @@ jobs:
               .replace("https://<your-staging-worker>.workers.dev", process.env.STAGING_PUBLIC_APP_ORIGIN.trim());
             fs.writeFileSync("wrangler.jsonc", content);
           '
-      # CLOUDFLARE_API_TOKEN 未設定時直接失敗中斷，避免誤以為已部署但其實跳過
+      # CLOUDFLARE_API_TOKEN 未設定時直接失敗中斷，避免誤以為已部署但其實跳過。
+      # 部署目標名稱取自 wrangler.jsonc.example 的 env.staging.name（bahasa-tw-bot-staging）；
+      # 它必須等於 Cloudflare 上既有的 staging Worker，否則 wrangler 會把它當成新 Worker 建立（或卡在必填 secrets 失敗），真正在跑的 Worker 都不會更新。
+      # 本 workflow 用到的四個 secrets（CLOUDFLARE_API_TOKEN 與三個 STAGING_*）目前尚未在 GitHub 設定，須由使用者新增（見 docs/ops/staging-data-isolation.md）。
       - name: Deploy to Cloudflare Worker (staging)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
