@@ -35,6 +35,12 @@ export interface Env {
   // 對應設定檔時仍可運作；那種情況才會退回正式站網域，Cloudflare 上的兩個環境不會用到這個退回值。
   PUBLIC_APP_ORIGIN?: string
 
+  // 加值連結的 HMAC 簽章密鑰（Worker secret，見 src/payment/checkoutLink.ts）。刻意另立一把而不沿用
+  // LINE_CHANNEL_SECRET：兩者用途、輪替時機都不同，共用會讓換 LINE 密鑰時順便讓所有加值連結失效，反之亦然。
+  // optional 是因為推廣期 PAYMENTS_ENABLED 關閉時用不到；付費入口打開但沒設定時，/加值 不發連結、
+  // /payment/checkout 回暫時無法使用（fail-closed），絕不退回成不驗章。
+  CHECKOUT_LINK_SECRET?: string
+
   // 付費入口總開關（Issue #89）。藍新特店審核未過前一律關閉，過審後把同一個變數打開即可恢復原本的付款流程。
   // 型別是 string 而不是 boolean：wrangler vars 與 Worker secrets 傳進來的都是字串。
   PAYMENTS_ENABLED?: string

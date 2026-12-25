@@ -16,7 +16,8 @@
     "PUBLIC_APP_ORIGIN": "https://<your-worker>.workers.dev",
 
     // 付費入口總開關（Issue #89）。藍新特店審核通過前維持 "false"，過審後改成 "true" 即可恢復
-    // /加值、/訂閱、/線上付款 與 /payment/checkout。判讀是 fail-closed：拿掉這一行或拼錯值都等於關閉，
+    // /加值、/訂閱、/線上付款 與 /payment/checkout（開啟時須另外用 wrangler secret put 設定 CHECKOUT_LINK_SECRET）。
+    // 判讀是 fail-closed：拿掉這一行或拼錯值都等於關閉，
     // 所以不必擔心「忘了設定就把付款頁曝光出去」，但也代表要開啟時必須寫對。
     "PAYMENTS_ENABLED": "false",
 

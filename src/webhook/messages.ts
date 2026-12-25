@@ -36,6 +36,13 @@ export const ADMIN_STATS_UNAVAILABLE_MESSAGE =
   "Statistik admin tidak dapat dimuat saat ini (database tidak tersedia atau kueri gagal).\n" +
   "後台統計暫時讀不到（資料庫未連線或查詢失敗）。"
 
+// 付費入口已開啟、但加值連結簽章密鑰（CHECKOUT_LINK_SECRET）沒設定時的 /加值 回覆。
+// 這是部署設定錯誤，不是使用者的問題：講「暫時無法使用、沒有扣款」就好，不提密鑰等內部細節；
+// 同時會另外告警給管理者，所以不必叫使用者回報。
+export const TOP_UP_LINK_UNAVAILABLE_MESSAGE =
+  "Fitur isi ulang untuk sementara belum bisa digunakan, silakan coba lagi nanti. Kuota Anda saat ini tidak berubah dan tidak ada uang yang terpotong.\n" +
+  "加值功能目前暫時無法使用，請稍後再試。您現有的額度不受影響，也沒有任何扣款。"
+
 // 「群組開放、私訊關閉」時，陌生人一對一私訊 bot 收到的說明（Issue #115）。
 // 原本這種私訊完全沒有回應，推廣期的新使用者會以為 bot 壞了，就不會再把它拉進群組。
 // 刻意不寫推廣期或額度數字：這則是「怎麼用」的說明，推廣結束後不該跟著改。

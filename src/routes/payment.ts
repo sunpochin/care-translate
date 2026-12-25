@@ -1,6 +1,7 @@
 // 檔案用途：預付用量包的結帳頁、藍新建單、server-to-server callback 入帳與付款回傳頁。
 // 所在層：src/routes，是付款流程的薄轉接層；金額與 units 只從 D1 products 取得，前端只能傳 productId。
-// 主要關聯：src/payment/newebpay.ts 負責加解密與驗章，src/db/products.ts 與 src/db/orders.ts 負責目錄與只入帳一次的結算，
+// 主要關聯：src/payment/newebpay.ts 負責加解密與驗章，src/payment/checkoutLink.ts 驗證 bot 簽發的加值連結與決定對外網域，
+// src/db/products.ts 與 src/db/orders.ts 負責目錄與只入帳一次的結算，
 // 每月加值上限的規則在 src/billing/topUpCap.ts，入帳後推播用 src/line/pushClient.ts，額度快取鍵與 src/auth/quota.ts 共用。
 
 import { Hono } from "hono"
@@ -12,6 +13,14 @@ import {
   verifyNewebPayNotification,
   type NewebPayTradeParams
 } from "../payment/newebpay"
+import {
+  CHECKOUT_LINK_TTL_SECONDS,
+  getCheckoutLinkSecret,
+  getPublicAppOrigin,
+  verifyCheckoutLink,
+  type CheckoutLinkParams,
+  type CheckoutLinkVerdict
+} from "../payment/checkoutLink"
 import { pushMessage } from "../line/pushClient"
 import { sendAlert } from "../ops/alert"
 import { getCurrentPeriodStart } from "../auth/quota"
@@ -70,9 +79,11 @@ const RETURN_PAGE_COPY: Record<
   // 不能沿用 pending 那種「幾分鐘內完成、LINE 會通知你」的說法。
   mismatch: {
     title: "需要人工確認 / Perlu Diperiksa Petugas",
-    // 公開 repo 不寫死個人 email 與官方帳號 ID，改引導使用者透過目前對話的 LINE 官方帳號輸入 /客服 聯繫
-    zh: "這筆付款需要由客服人工確認，暫時還沒有自動處理的結果。請透過 LINE 官方帳號傳送「/客服」聯繫客服，我們會盡快為您核對並處理。",
-    id: 'Pembayaran ini perlu diperiksa langsung oleh petugas kami dan belum diproses otomatis. Silakan hubungi kami lewat akun LINE resmi dengan mengetik "/客服", kami akan segera memeriksanya untuk Anda.',
+    // 公開 repo 不寫死個人 email 與官方帳號 ID。舊文案叫人傳「/客服」，但程式從來沒有這個指令，
+    // 傳了只會被當成一般文字翻譯（或在私訊被擋下），已經等人工對帳的使用者會以為沒人理。
+    // 改成跟 failed 文案一致的「透過 LINE 聯繫我們」，並請使用者先截圖保留這頁，人工對帳時才有依據。
+    zh: "這筆付款需要由客服人工確認，暫時還沒有自動處理的結果。請先截圖保留這個畫面，再透過 LINE 聯繫我們，我們會盡快為您核對並處理，請不要重複付款。",
+    id: "Pembayaran ini perlu diperiksa langsung oleh petugas kami dan belum diproses otomatis. Silakan simpan tangkapan layar halaman ini, lalu hubungi kami lewat LINE. Kami akan segera memeriksanya untuk Anda. Mohon jangan membayar lagi.",
     color: "#FB8C00"
   },
   failed: {
@@ -156,6 +167,19 @@ const INVALID_TENANT_PAGE = renderMessagePage(
   "無法辨識您的 LINE 帳號，請從 LINE 內的加值連結重新開啟。",
   "Akun LINE tidak dikenali, silakan buka kembali tautan isi ulang dari LINE."
 )
+// 加值連結簽章不對（缺欄位、被窠改）時的頁面。不區分「缺少」與「被改過」：對使用者都是同一個解法（回 LINE 重拿），
+// 對試探的人也不該透露是哪一個欄位不對。
+const INVALID_LINK_PAGE = renderMessagePage(
+  "加值連結無法使用 / Tautan Isi Ulang Tidak Valid",
+  "這個加值連結無法使用。請回到 LINE 輸入「/加值」取得新的連結。這次沒有建立訂單，也沒有扣款。",
+  'Tautan isi ulang ini tidak bisa digunakan. Silakan kembali ke LINE dan ketik "isi ulang" untuk mendapatkan tautan baru. Tidak ada pesanan yang dibuat dan tidak ada uang yang terpotong.'
+)
+// 過期和無效分開講：過期是正常使用者最常遇到的情況（卡片放久了才點），要讓他知道不是帳號出問題。
+const EXPIRED_LINK_PAGE = renderMessagePage(
+  "加值連結已過期 / Tautan Isi Ulang Kedaluwarsa",
+  `為了保護您的帳號，加值連結只在 ${CHECKOUT_LINK_TTL_SECONDS / 60} 分鐘內有效。請回到 LINE 重新輸入「/加值」取得新的連結。這次沒有建立訂單，也沒有扣款。`,
+  `Demi keamanan akun Anda, tautan isi ulang hanya berlaku ${CHECKOUT_LINK_TTL_SECONDS / 60} menit. Silakan kembali ke LINE dan ketik "isi ulang" untuk mendapatkan tautan baru. Tidak ada pesanan yang dibuat dan tidak ada uang yang terpotong.`
+)
 const UNKNOWN_PRODUCT_PAGE = renderMessagePage(
   "找不到用量包 / Paket tidak ditemukan",
   "找不到這個用量包，請回到加值頁重新選擇。",
@@ -193,7 +217,7 @@ const renderNoAffordablePack = (usage: MonthlyTopUpUsage, remaining: number, now
 }
 
 const renderProductPage = (
-  tenantId: string,
+  link: CheckoutLinkParams,
   products: PrepaidProduct[],
   usage: MonthlyTopUpUsage,
   now: Date
@@ -212,7 +236,9 @@ const renderProductPage = (
         <form class="pack" method="POST" action="/payment/checkout">
           <strong>${escapeHtml(product.name)}</strong>
           <div class="muted">NT$${product.amount} ・ ${product.units} units</div>
-          <input type="hidden" name="tenantId" value="${escapeHtml(tenantId)}">
+          <input type="hidden" name="tenantId" value="${escapeHtml(link.tenantId)}">
+          <input type="hidden" name="exp" value="${escapeHtml(link.exp)}">
+          <input type="hidden" name="sig" value="${escapeHtml(link.sig)}">
           <input type="hidden" name="productId" value="${escapeHtml(product.id)}">
           <button type="submit">購買 / Beli</button>
         </form>`
@@ -294,22 +320,61 @@ const renderReturnPage = (state: ReturnPageState, units?: number): string => {
   )
 }
 
-// 加值頁：只列出伺服器端目錄裡 active 的用量包，表單只帶 productId 與 tenantId，沒有任何金額欄位可以改。
+// GET／POST 共用的簽章驗證閘門：只要密鑰未設定就 fail-closed 回 503，簽章過期或無效回 403，
+// 確保未經驗證的請求完全碰不到 D1 的 tenants 與 prepaid_orders。
+const rejectUnverifiedCheckout = async (
+  params: { tenantId: string | null; exp: string | null; sig: string | null },
+  env: Env
+): Promise<
+  { ok: true; link: CheckoutLinkParams } | { ok: false; html: string; status: 400 | 403 | 503 }
+> => {
+  const secret = getCheckoutLinkSecret(env)
+  if (!secret) {
+    safeLog({ type: "payment_checkout_link_secret_missing" })
+    return { ok: false, html: UNAVAILABLE_PAGE, status: 503 }
+  }
+  const verdict: CheckoutLinkVerdict = await verifyCheckoutLink(params, secret)
+  if (verdict === "expired") {
+    safeLog({ type: "payment_checkout_link_expired" })
+    return { ok: false, html: EXPIRED_LINK_PAGE, status: 403 }
+  }
+  if (verdict !== "valid") {
+    safeLog({ type: "payment_checkout_link_invalid", detail: verdict })
+    return { ok: false, html: INVALID_LINK_PAGE, status: 403 }
+  }
+  const tenantId = params.tenantId ?? ""
+  if (!LINE_TENANT_ID_PATTERN.test(tenantId)) {
+    return { ok: false, html: INVALID_TENANT_PAGE, status: 400 }
+  }
+  return {
+    ok: true,
+    link: { tenantId, exp: params.exp!, sig: params.sig! }
+  }
+}
+
+// 加值頁：只列出伺服器端目錄裡 active 的用量包，表單只帶 productId 與已簽章的連結欄位，沒有任何金額欄位可以改。
 paymentRoute.get("/payment/checkout", async (c) => {
-  // 旗標檢查排在 tenantId 驗證之前：付費入口關閉時連「這個帳號存不存在」都不必回答，
+  // 旗標檢查排在簽章／tenantId 驗證之前：付費入口關閉時連「這個連結有沒有效」都不必回答，
   // 也讓這條路徑完全不碰 D1 與藍新設定。
   if (!isPaymentsEnabled(c.env)) {
     safeLog({ type: "payment_checkout_disabled" })
     return c.html(PAYMENTS_DISABLED_PAGE, 503)
   }
 
-  const tenantId = c.req.query("tenantId") ?? ""
-  if (!LINE_TENANT_ID_PATTERN.test(tenantId)) return c.html(INVALID_TENANT_PAGE, 400)
-
   if (!c.env.DB || !isGatewayConfigured(c.env)) {
     safeLog({ type: "payment_checkout_unavailable" })
     return c.html(UNAVAILABLE_PAGE, 503)
   }
+
+  const verified = await rejectUnverifiedCheckout(
+    {
+      tenantId: c.req.query("tenantId") ?? null,
+      exp: c.req.query("exp") ?? null,
+      sig: c.req.query("sig") ?? null
+    },
+    c.env
+  )
+  if (!verified.ok) return c.html(verified.html, verified.status)
 
   try {
     // 讀不到本月加值金額就整頁回 503，而不是當作 0 列出全部商品：
@@ -317,9 +382,9 @@ paymentRoute.get("/payment/checkout", async (c) => {
     const now = new Date()
     const [products, usage] = await Promise.all([
       listActiveProducts(c.env.DB),
-      getMonthlyTopUpUsage(c.env.DB, tenantId, getTopUpCapWindow(now))
+      getMonthlyTopUpUsage(c.env.DB, verified.link.tenantId, getTopUpCapWindow(now))
     ])
-    return c.html(renderProductPage(tenantId, products, usage, now))
+    return c.html(renderProductPage(verified.link, products, usage, now))
   } catch {
     safeLog({ type: "payment_catalog_read_failed" })
     return c.html(UNAVAILABLE_PAGE, 503)
@@ -335,17 +400,25 @@ paymentRoute.post("/payment/checkout", async (c) => {
     return c.html(PAYMENTS_DISABLED_PAGE, 503)
   }
 
-  const body = (await c.req.parseBody().catch(() => ({}))) as Record<string, unknown>
-  const tenantId = readField(body, "tenantId") ?? c.req.query("tenantId") ?? ""
-  const productId = readField(body, "productId") ?? c.req.query("productId") ?? ""
-  // 刻意不讀 body 的 amount／units：就算前端多送了也會被忽略，價格只由 products 目錄決定。
-
-  if (!LINE_TENANT_ID_PATTERN.test(tenantId)) return c.html(INVALID_TENANT_PAGE, 400)
-
   if (!c.env.DB || !isGatewayConfigured(c.env)) {
     safeLog({ type: "payment_checkout_unavailable" })
     return c.html(UNAVAILABLE_PAGE, 503)
   }
+
+  const body = (await c.req.parseBody().catch(() => ({}))) as Record<string, unknown>
+  const verified = await rejectUnverifiedCheckout(
+    {
+      tenantId: readField(body, "tenantId") ?? c.req.query("tenantId") ?? null,
+      exp: readField(body, "exp") ?? c.req.query("exp") ?? null,
+      sig: readField(body, "sig") ?? c.req.query("sig") ?? null
+    },
+    c.env
+  )
+  if (!verified.ok) return c.html(verified.html, verified.status)
+  const { tenantId } = verified.link
+
+  const productId = readField(body, "productId") ?? c.req.query("productId") ?? ""
+  // 刻意不讀 body 的 amount／units：就算前端多送了也會被忽略，價格只由 products 目錄決定。
 
   let product: PrepaidProduct | null
   try {
@@ -387,7 +460,9 @@ paymentRoute.post("/payment/checkout", async (c) => {
     return c.html(renderCapReachedPage(usage, now), 409)
   }
 
-  const origin = new URL(c.req.url).origin
+  // 優先用部署設定明確給的對外網域，避免請求標頭被改寫時把藍新 NotifyURL／ReturnURL 導向非預期主機；
+  // 只有在未設定（本機或單元測試）時才退回 c.req.url 的 origin。
+  const origin = getPublicAppOrigin(c.env) ?? new URL(c.req.url).origin
   const trade = await createNewebPayTrade(
     {
       orderId,

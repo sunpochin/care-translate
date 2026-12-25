@@ -14,6 +14,7 @@ import {
 import { pushMessage } from "../../src/line/pushClient"
 import { createTestD1, fakeLineUserId, type TestD1 } from "../helpers/d1"
 import { buildOrderCreditKey, generateOrderId as generateOrderIdForTest } from "../../src/db/orders"
+import { signCheckoutLink } from "../../src/payment/checkoutLink"
 import { FREE_MONTHLY_LIMIT_UNITS } from "../../src/auth/quota"
 import { PENDING_ORDER_HOLD_MINUTES, getNextTopUpResetLabel } from "../../src/billing/topUpCap"
 
@@ -27,6 +28,7 @@ vi.mock("../../src/line/pushClient", () => ({
 
 const testKey = "12345678901234567890123456789012"
 const testIv = "1234567890123456"
+const testCheckoutSecret = "test-checkout-link-secret-for-routes"
 
 const baseEnv: Env = {
   LINE_CHANNEL_SECRET: "sec",
@@ -35,6 +37,7 @@ const baseEnv: Env = {
   NEWEBPAY_MERCHANT_ID: "TEST_M123",
   NEWEBPAY_HASH_KEY: testKey,
   NEWEBPAY_HASH_IV: testIv,
+  CHECKOUT_LINK_SECRET: testCheckoutSecret,
   // 本檔驗的是「付費入口開啟時，付款流程與推廣期前完全一致」，所以固定把旗標打開。
   // 關閉時的行為由 test/routes/paymentsDisabled.test.ts 另外釘住（Issue #89）。
   PAYMENTS_ENABLED: "true"
@@ -98,12 +101,30 @@ const successNotification = (orderId: string, amount: number, tradeNo = `TRADE_$
     }
   })
 
+const signedCheckoutQuery = async (tenantId: string, nowMs?: number): Promise<string> => {
+  const params = await signCheckoutLink(tenantId, testCheckoutSecret, nowMs)
+  return new URLSearchParams({ ...params }).toString()
+}
+
+const getSignedCheckoutPage = async (tenantId: string, requestEnv: Env = env) =>
+  app.request(
+    `http://localhost/payment/checkout?${await signedCheckoutQuery(tenantId)}`,
+    {},
+    requestEnv
+  )
+
 const checkout = async (
   tenantId: string,
   productId: string,
-  extra: Record<string, string> = {}
+  extra: Record<string, string> = {},
+  requestEnv: Env = env
 ) => {
-  const res = await formRequest("/payment/checkout", { tenantId, productId, ...extra })
+  const signed = await signCheckoutLink(tenantId, testCheckoutSecret)
+  const res = await formRequest(
+    "/payment/checkout",
+    { tenantId, exp: signed.exp, sig: signed.sig, productId, ...extra },
+    requestEnv
+  )
   const html = await res.text()
   const orderId = (await decodeTradeInfoFromHtml(html)).get("MerchantOrderNo")
   if (!orderId) throw new Error("order id missing")
@@ -128,9 +149,9 @@ const orderCount = async (): Promise<number> =>
   (await d1.db.prepare("SELECT COUNT(*) AS n FROM prepaid_orders").first<{ n: number }>())?.n ?? 0
 
 describe("GET /payment/checkout（用量包選擇頁）", () => {
-  it("列出目錄裡的三個用量包，表單只帶 productId 與 tenantId", async () => {
+  it("列出目錄裡的三個用量包，表單只帶 productId 與已簽章連結欄位", async () => {
     const tenantId = fakeLineUserId()
-    const res = await app.request(`http://localhost/payment/checkout?tenantId=${tenantId}`, {}, env)
+    const res = await getSignedCheckoutPage(tenantId)
     expect(res.status).toBe(200)
     const html = await res.text()
     for (const [id, amount, units] of [
@@ -142,36 +163,43 @@ describe("GET /payment/checkout（用量包選擇頁）", () => {
       expect(html).toContain(`NT$${amount} ・ ${units} units`)
     }
     expect(html).toContain(`name="tenantId" value="${tenantId}"`)
+    expect(html).toContain('name="exp"')
+    expect(html).toContain('name="sig"')
     expect(html).not.toContain('name="amount"')
     expect(html).toContain("沒有自動續訂")
     expect(html).toContain("tanpa perpanjangan otomatis")
   })
 
-  it("tenantId 不是 LINE id 格式時回 400，並把內容跳脫而不是塞進頁面", async () => {
+  it("未簽章或帶入任意字串（含 XSS  payload）時回 403 且絕不塞進頁面", async () => {
     const res = await app.request(
       `http://localhost/payment/checkout?tenantId=${encodeURIComponent("<script>alert(1)</script>")}`,
       {},
       env
     )
+    expect(res.status).toBe(403)
+    const html = await res.text()
+    expect(html).not.toContain("<script>alert")
+    expect(html).toContain("加值連結無法使用")
+  })
+
+  it("即使簽章有效，若 tenantId 不是合法 LINE ID 格式仍回 400", async () => {
+    const res = await getSignedCheckoutPage("<script>alert(1)</script>")
     expect(res.status).toBe(400)
     expect(await res.text()).not.toContain("<script>alert")
   })
 
-  it("沒有 D1 或沒有金流設定時回 503 雙語提示", async () => {
+  it("沒有 D1、金流設定或 CHECKOUT_LINK_SECRET 時回 503 雙語提示（fail-closed）", async () => {
     const tenantId = fakeLineUserId()
-    const noDb = await app.request(
-      `http://localhost/payment/checkout?tenantId=${tenantId}`,
-      {},
-      baseEnv
-    )
+    const noDb = await getSignedCheckoutPage(tenantId, baseEnv)
     expect(noDb.status).toBe(503)
-    const noKeys = await app.request(
-      `http://localhost/payment/checkout?tenantId=${tenantId}`,
-      {},
-      { ...env, NEWEBPAY_HASH_KEY: undefined }
-    )
+    const noKeys = await getSignedCheckoutPage(tenantId, { ...env, NEWEBPAY_HASH_KEY: undefined })
     expect(noKeys.status).toBe(503)
-    expect(await noKeys.text()).toContain("Isi Ulang Sementara Tidak Tersedia")
+    const noSecret = await getSignedCheckoutPage(tenantId, {
+      ...env,
+      CHECKOUT_LINK_SECRET: undefined
+    })
+    expect(noSecret.status).toBe(503)
+    expect(await noSecret.text()).toContain("Isi Ulang Sementara Tidak Tersedia")
   })
 })
 
@@ -219,8 +247,12 @@ describe("POST /payment/checkout（建單並跳轉藍新）", () => {
 
   it("不存在或停售的商品回 400，且不會建立訂單", async () => {
     const before = await orderCount()
+    const tenantId = fakeLineUserId()
+    const signed = await signCheckoutLink(tenantId, testCheckoutSecret)
     const res = await formRequest("/payment/checkout", {
-      tenantId: fakeLineUserId(),
+      tenantId,
+      exp: signed.exp,
+      sig: signed.sig,
       productId: "pack_free_lunch"
     })
     expect(res.status).toBe(400)
@@ -229,24 +261,50 @@ describe("POST /payment/checkout（建單並跳轉藍新）", () => {
   })
 
   it("沒有資料庫時回 503，絕不產生可付款的表單", async () => {
+    const tenantId = fakeLineUserId()
+    const signed = await signCheckoutLink(tenantId, testCheckoutSecret)
     const res = await formRequest(
       "/payment/checkout",
-      { tenantId: fakeLineUserId(), productId: "pack_100" },
+      { tenantId, exp: signed.exp, sig: signed.sig, productId: "pack_100" },
       baseEnv
     )
     expect(res.status).toBe(503)
     expect(await res.text()).not.toContain("newebpay-form")
   })
 
-  it("金流金鑰未設定時回 503，且不會先建立訂單", async () => {
+  it("金流金鑰或 CHECKOUT_LINK_SECRET 未設定時回 503，且不會先建立訂單", async () => {
     const before = await orderCount()
+    const tenantId = fakeLineUserId()
+    const signed = await signCheckoutLink(tenantId, testCheckoutSecret)
     const res = await formRequest(
       "/payment/checkout",
-      { tenantId: fakeLineUserId(), productId: "pack_100" },
+      { tenantId, exp: signed.exp, sig: signed.sig, productId: "pack_100" },
       { ...env, NEWEBPAY_MERCHANT_ID: undefined }
     )
     expect(res.status).toBe(503)
+    const resNoSecret = await formRequest(
+      "/payment/checkout",
+      { tenantId, exp: signed.exp, sig: signed.sig, productId: "pack_100" },
+      { ...env, CHECKOUT_LINK_SECRET: undefined }
+    )
+    expect(resNoSecret.status).toBe(503)
     expect(await orderCount()).toBe(before)
+  })
+
+  it("設定 PUBLIC_APP_ORIGIN 時，送給藍新的 NotifyURL／ReturnURL／ClientBackURL 應採用設定值而非請求主機", async () => {
+    const tenantId = fakeLineUserId()
+    const { html, orderId } = await checkout(
+      tenantId,
+      "pack_100",
+      {},
+      { ...env, PUBLIC_APP_ORIGIN: "https://bot.example.workers.dev" }
+    )
+    const params = await decodeTradeInfoFromHtml(html)
+    expect(params.get("NotifyURL")).toBe("https://bot.example.workers.dev/payment/callback")
+    expect(params.get("ReturnURL")).toBe("https://bot.example.workers.dev/payment/return")
+    expect(params.get("ClientBackURL")).toBe(
+      `https://bot.example.workers.dev/payment/return?orderId=${encodeURIComponent(orderId)}`
+    )
   })
 
   it("建單寫入失敗時回 500 且不產生付款表單，避免付了錢卻無單可對帳", async () => {
@@ -263,9 +321,11 @@ describe("POST /payment/checkout（建單並跳轉藍新）", () => {
       batch: vi.fn().mockRejectedValue(new Error("D1 write failed"))
     } as unknown as D1Database
 
+    const tenantId = fakeLineUserId()
+    const signed = await signCheckoutLink(tenantId, testCheckoutSecret)
     const res = await formRequest(
       "/payment/checkout",
-      { tenantId: fakeLineUserId(), productId: "pack_100" },
+      { tenantId, exp: signed.exp, sig: signed.sig, productId: "pack_100" },
       { ...baseEnv, DB: failingDb }
     )
     expect(res.status).toBe(500)
@@ -552,7 +612,7 @@ describe("/payment/return（付款回傳頁，只顯示狀態、不入帳）", (
     expect(html).toContain("Pembayaran ini saat ini belum berhasil")
   })
 
-  it("mismatch 訂單顯示需要人工確認，不沿用 pending 的『幾分鐘內完成』說法", async () => {
+  it("mismatch 訂單顯示需要人工確認並請截圖聯繫，不再要求輸入不存在的 /客服 指令", async () => {
     const tenantId = fakeLineUserId()
     const { orderId } = await checkout(tenantId, "pack_100")
     const mismatched = await successNotification(orderId, 9999)
@@ -561,6 +621,7 @@ describe("/payment/return（付款回傳頁，只顯示狀態、不入帳）", (
     const html = await (await formRequest("/payment/return", mismatched)).text()
     expect(html).toContain("需要人工確認")
     expect(html).not.toContain("通常幾分鐘內就會完成")
+    expect(html).not.toContain("/客服")
     expect(html).toContain("Perlu Diperiksa Petugas")
   })
 
@@ -598,7 +659,7 @@ describe("每月加值上限（Issue #117）", () => {
   }
 
   const checkoutPage = async (tenantId: string) => {
-    const res = await app.request(`http://localhost/payment/checkout?tenantId=${tenantId}`, {}, env)
+    const res = await getSignedCheckoutPage(tenantId)
     expect(res.status).toBe(200)
     return res.text()
   }
@@ -629,7 +690,13 @@ describe("每月加值上限（Issue #117）", () => {
     expect(html).not.toContain('name="productId" value="pack_1000"')
 
     const before = await orderCount()
-    const blocked = await formRequest("/payment/checkout", { tenantId, productId: "pack_500" })
+    const blockedSigned = await signCheckoutLink(tenantId, testCheckoutSecret)
+    const blocked = await formRequest("/payment/checkout", {
+      tenantId,
+      exp: blockedSigned.exp,
+      sig: blockedSigned.sig,
+      productId: "pack_500"
+    })
     expect(blocked.status).toBe(409)
     const blockedHtml = await blocked.text()
     expect(blockedHtml).toContain("超過本月加值上限")
@@ -647,7 +714,13 @@ describe("每月加值上限（Issue #117）", () => {
     const tenantId = fakeLineUserId()
     await checkout(tenantId, "pack_1000")
 
-    const second = await formRequest("/payment/checkout", { tenantId, productId: "pack_100" })
+    const secondSigned = await signCheckoutLink(tenantId, testCheckoutSecret)
+    const second = await formRequest("/payment/checkout", {
+      tenantId,
+      exp: secondSigned.exp,
+      sig: secondSigned.sig,
+      productId: "pack_100"
+    })
     expect(second.status).toBe(409)
     const secondHtml = await second.text()
     expect(secondHtml).not.toContain("TradeInfo")
@@ -714,11 +787,7 @@ describe("每月加值上限（Issue #117）", () => {
 
   it("本月加總讀不到時結帳頁回 503，不會退回成「當作 0 元」列出全部用量包", async () => {
     const failingEnv: Env = { ...env, DB: withFailingUsageQuery(d1.db) }
-    const res = await app.request(
-      `http://localhost/payment/checkout?tenantId=${fakeLineUserId()}`,
-      {},
-      failingEnv
-    )
+    const res = await getSignedCheckoutPage(fakeLineUserId(), failingEnv)
     expect(res.status).toBe(503)
     expect(await res.text()).not.toContain('name="productId"')
   })
@@ -791,5 +860,89 @@ describe("每月加值上限（Issue #117）", () => {
     expect(params.get("TradeLimit")).toBe(String(NEWEBPAY_TRADE_LIMIT_SECONDS))
     expect(NEWEBPAY_TRADE_LIMIT_SECONDS).toBeLessThanOrEqual(900)
     expect(NEWEBPAY_TRADE_LIMIT_SECONDS).toBeLessThan(PENDING_ORDER_HOLD_MINUTES * 60)
+  })
+})
+
+describe("加值連結簽章防護（防止跨戶佔用額度與 tenants 污染）", () => {
+  const countTenantsAndOrders = async (tenantId: string) => {
+    const tenant = await d1.db
+      .prepare("SELECT COUNT(*) AS n FROM tenants WHERE id = ?")
+      .bind(tenantId)
+      .first<{ n: number }>()
+    const orders = await d1.db
+      .prepare("SELECT COUNT(*) AS n FROM prepaid_orders WHERE tenant_id = ?")
+      .bind(tenantId)
+      .first<{ n: number }>()
+    return { tenants: tenant?.n ?? 0, orders: orders?.n ?? 0 }
+  }
+
+  it("缺少簽章的 GET／POST 一律回 403，且完全不寫入 tenants 與 prepaid_orders", async () => {
+    const victim = fakeLineUserId()
+    const getRes = await app.request(
+      `http://localhost/payment/checkout?tenantId=${victim}`,
+      {},
+      env
+    )
+    expect(getRes.status).toBe(403)
+    expect(await getRes.text()).toContain("加值連結無法使用")
+
+    const postRes = await formRequest("/payment/checkout", {
+      tenantId: victim,
+      productId: "pack_1000"
+    })
+    expect(postRes.status).toBe(403)
+    expect(await postRes.text()).not.toContain("newebpay-form")
+    expect(await countTenantsAndOrders(victim)).toEqual({ tenants: 0, orders: 0 })
+  })
+
+  it("拿 A 戶的合法簽章去竄改 tenantId 成 B 戶時，GET／POST 都回 403 且 B 戶無任何資料庫寫入", async () => {
+    const tenantA = fakeLineUserId()
+    const tenantB = fakeLineUserId()
+    const signedA = await signCheckoutLink(tenantA, testCheckoutSecret)
+
+    const getRes = await app.request(
+      `http://localhost/payment/checkout?${new URLSearchParams({
+        tenantId: tenantB,
+        exp: signedA.exp,
+        sig: signedA.sig
+      }).toString()}`,
+      {},
+      env
+    )
+    expect(getRes.status).toBe(403)
+
+    const postRes = await formRequest("/payment/checkout", {
+      tenantId: tenantB,
+      exp: signedA.exp,
+      sig: signedA.sig,
+      productId: "pack_1000"
+    })
+    expect(postRes.status).toBe(403)
+    expect(await postRes.text()).not.toContain("newebpay-form")
+    expect(await countTenantsAndOrders(tenantB)).toEqual({ tenants: 0, orders: 0 })
+  })
+
+  it("過期的加值連結回 403 已過期說明頁，不寫入資料庫", async () => {
+    const tenantId = fakeLineUserId()
+    const expiredSigned = await signCheckoutLink(
+      tenantId,
+      testCheckoutSecret,
+      Date.now() - 2 * 60 * 60 * 1000
+    )
+    const getRes = await app.request(
+      `http://localhost/payment/checkout?${new URLSearchParams({ ...expiredSigned }).toString()}`,
+      {},
+      env
+    )
+    expect(getRes.status).toBe(403)
+    expect(await getRes.text()).toContain("加值連結已過期")
+
+    const postRes = await formRequest("/payment/checkout", {
+      ...expiredSigned,
+      productId: "pack_100"
+    })
+    expect(postRes.status).toBe(403)
+    expect(await postRes.text()).toContain("加值連結已過期")
+    expect(await countTenantsAndOrders(tenantId)).toEqual({ tenants: 0, orders: 0 })
   })
 })
