@@ -17,9 +17,10 @@
 ## 資料流
 
 ```
-LINE 使用者
-  └─ GET  /payment/checkout?tenantId=<LINE id>      列出 products 裡 active 的用量包（只有 productId，沒有金額欄位）
-       └─ POST /payment/checkout {tenantId, productId}
+LINE 使用者（在群組或私訊傳送 `/加值` 或 `/線上付款`，由 bot 以 `CHECKOUT_LINK_SECRET` 簽發 60 分鐘有效連結）
+  └─ GET  /payment/checkout?tenantId=<LINE id>&exp=<unix>&sig=<hmac>  先常數時間驗簽，通過才列出 products 裡 active 的用量包
+       └─ POST /payment/checkout {tenantId, productId, exp, sig}
+            ├─ 先常數時間驗簽（未設密鑰回 503、過期或缺簽／竄改回 403，不碰資料庫）
             ├─ 查 products（active = 1）取得 amount／units      ← 前端送來的 amount／units 一律忽略
             ├─ D1 batch：INSERT OR IGNORE tenants → 建 wallet → 條件式 INSERT prepaid_orders(pending)
             │     條件＝本月（台北時間）已計入金額 + 本次金額 <= NT$50（Issue #117）
@@ -39,6 +40,7 @@ LINE 使用者
 
 | Issue 要求                                               | 實作                                                                                                                                                                                                     |
 | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 結帳連結必須由 bot 簽發，防止竄改 `tenantId` 跨戶建單    | `/加值`、`/線上付款` 以獨立 secret `CHECKOUT_LINK_SECRET` 簽出帶 `exp`（60 分鐘）與 `sig`（HMAC-SHA256）的連結；`GET`／`POST /payment/checkout` 在碰 D1 前驗簽，未設密鑰 fail-closed 回 503、無效或過期回 403 |
 | 前端只傳 product id，金額與 units 由後端查設定           | `POST /payment/checkout` 只讀 `tenantId`／`productId`；價格來自 D1 `products`，測試「竄改 amount／units」確認 TradeInfo 裡的 `Amt` 仍是目錄價                                                            |
 | callback 驗證 TradeSha 後才更新訂單                      | `verifyNewebPayNotification()` 先以常數時間比對壓碼，失敗回 400，不碰資料庫                                                                                                                              |
 | 同一 gateway trade number 或 order callback 只能入帳一次 | `settlePrepaidOrder()` 單一 D1 batch：`UPDATE … WHERE status IN ('pending','failed')` 改到 0 列就不寫帳本；`credit_ledger.idempotency_key = order:<id>` UNIQUE；`prepaid_orders.gateway_trade_no` UNIQUE |
@@ -104,12 +106,10 @@ log 只記訂單號與狀態，不記解密後的通知內容。
 > ⚠️ **這份流程需先完成 staging 資料隔離才能照做。** `wrangler.jsonc.example` 的 `env.staging` 指向 placeholder（`<YOUR_STAGING_D1_DATABASE_ID>`／`<YOUR_STAGING_KV_NAMESPACE_ID>`），讓未填入真實 ID 的 `wrangler deploy --env staging` 直接失敗，避免誤寫**正式資料庫**。在使用者依 [`docs/ops/staging-data-isolation.md`](../ops/staging-data-isolation.md) 建好 staging 專屬的 D1／KV、填入未進版控的 `wrangler.jsonc`（或 GitHub Secrets）、成功重新部署，並完成該文件「步驟 5」的隔離驗證之前，付款流程只能用 `wrangler d1 execute --local` 或另開拋棄式 D1 驗證下面第 3、5 步（套 `schema.sql`、用測試卡跑完整付款流程）。完成隔離驗證後，這份流程才能直接對 staging 環境照做。
 
 1. 向藍新申請**測試**商店（ccore），取得測試用 MerchantID／HashKey／HashIV。
-2. 在 staging Worker（`wrangler secret put --env staging`）設定 `NEWEBPAY_MERCHANT_ID`、`NEWEBPAY_HASH_KEY`、`NEWEBPAY_HASH_IV`；
-   `NEWEBPAY_PAY_GATEWAY_URL` 不設就是測試環境 `https://ccore.newebpay.com/MPG/mpg_gateway`。
+2. 在 staging Worker（`wrangler secret put <NAME> --env staging`）設定 `NEWEBPAY_MERCHANT_ID`、`NEWEBPAY_HASH_KEY`、`NEWEBPAY_HASH_IV` 與獨立簽章密鑰 `CHECKOUT_LINK_SECRET`（例如 `openssl rand -base64 32`，不可與 `LINE_CHANNEL_SECRET` 共用），並確認 staging 設定已開啟 `PAYMENTS_ENABLED="true"` 與正確的 `PUBLIC_APP_ORIGIN`；`NEWEBPAY_PAY_GATEWAY_URL` 不設就是測試環境 `https://ccore.newebpay.com/MPG/mpg_gateway`。未設定 `CHECKOUT_LINK_SECRET` 時，`/payment/checkout` 會 fail-closed 回 `503`、`/加值` 會推播告警並回暫停提示。
 3. 對 staging 的 D1 執行一次 `src/db/schema.sql`（可重複執行），確認 `products` 已有三個用量包。
-4. NotifyURL／ReturnURL 由請求的 origin 自動組成（`https://<staging worker>/payment/callback`），必須是藍新能連到的公開 HTTPS。
-5. 以 `https://<staging worker>/payment/checkout?tenantId=<測試 LINE id>` 走完流程，用藍新測試卡號付款，
-   再用 `/用量` 或 D1 查 `wallets`、`credit_ledger` 對帳；重送同一筆 callback 應回 `1|OK` 且餘額不變。
+4. NotifyURL／ReturnURL／ClientBackURL 優先使用 `PUBLIC_APP_ORIGIN` 組成（`https://<staging worker>/payment/callback`，未設時才退回請求本身的 origin），必須是藍新能連到的公開 HTTPS。
+5. 在 LINE 對 staging bot 傳送 `/加值`（或 `/線上付款`）取得帶簽章的結帳連結（`/payment/checkout?tenantId=<測試 LINE id>&exp=…&sig=…`，有效 60 分鐘；直接手打未簽章的 `/payment/checkout?tenantId=…` 會回 `403`），點開連結並用藍新測試卡號付款，再用 `/用量` 或 D1 查 `wallets`、`credit_ledger` 對帳；重送同一筆 callback 應回 `1|OK` 且餘額不變。
 6. `LINE_CHANNEL_ACCESS_TOKEN` 必須是 staging bot 的 token，付款成功的 push 才會送到測試帳號。
 
 ## 正式金流申請（本票不執行）
