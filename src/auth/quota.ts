@@ -6,7 +6,8 @@
 import { checkGroupMembership } from "../line/groupMemberClient"
 import type { Env } from "../config/env"
 import { isPaymentsEnabled } from "../config/env"
-import { safeLog } from "../privacy/logGuard"
+// tenantId 就是 LINE userId／groupId，寫進 log 前一律經 maskLineId 遮罩（見 src/privacy/logGuard.ts）。
+import { maskLineId, safeLog } from "../privacy/logGuard"
 import { ensureWallet, recordUsageEvent, type UsageEventResult } from "../db/ledger"
 import { activeEntitlementColumnsSql, PREMIUM_TIER, toSqlTimestamp } from "../db/entitlements"
 import { pushMessage } from "../line/pushClient"
@@ -335,7 +336,7 @@ const evaluateMonthlyQuota = async (
           cached.usedCount + requiredUnits > cached.limit &&
           cachedUnits < requiredUnits
         ) {
-          safeLog({ type: "quota_exceeded_cached", detail: tenantId })
+          safeLog({ type: "quota_exceeded_cached", detail: maskLineId(tenantId) })
           return {
             allowed: false,
             usedCount: cached.usedCount,
@@ -484,7 +485,7 @@ const evaluateMonthlyQuota = async (
         )
           .bind(effectiveTier, effectiveLimit, tenantId, effectiveTier, effectiveLimit)
           .run()
-        safeLog({ type: "entitlement_downgraded", detail: tenantId })
+        safeLog({ type: "entitlement_downgraded", detail: maskLineId(tenantId) })
       }
 
       // 更新 KV 快取
@@ -510,7 +511,7 @@ const evaluateMonthlyQuota = async (
       const affordableUnits = Math.max(remainingFree, availableUnits)
       const isAllowed = affordableUnits >= requiredUnits
       if (!isAllowed) {
-        safeLog({ type: "quota_exceeded_db", detail: tenantId })
+        safeLog({ type: "quota_exceeded_db", detail: maskLineId(tenantId) })
       }
 
       return {
@@ -590,7 +591,7 @@ export const checkQuota = async (
 
   // 只在月額度本來就允許時才可能被日上限擋下：月額度已經拒絕的請求沒有必要再疊加一個拒絕原因。
   if (monthly.allowed && dailyUsedUnits + requiredUnits > DAILY_LIMIT_UNITS) {
-    safeLog({ type: "daily_limit_reached", detail: tenantId })
+    safeLog({ type: "daily_limit_reached", detail: maskLineId(tenantId) })
     return { ...monthly, allowed: false, reason: "daily_limit_reached", dailyUsedUnits }
   }
 

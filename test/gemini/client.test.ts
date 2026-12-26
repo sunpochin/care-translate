@@ -1,3 +1,7 @@
+// 檔案用途：驗證 Gemini API client 的成功回應解析、x-goog-api-key header 傳遞、錯誤退避重試與逾時／截斷防護。
+// 所在層：test/gemini，保護 src/gemini/client.ts 的 HTTP 呼叫契約與金鑰不落入 URL 的隱私邊界。
+// 主要關聯：對應 src/gemini/client.ts 與 src/privacy/logGuard.ts 的呼叫紀錄行為。
+
 import { describe, it, expect, vi, afterEach } from "vitest"
 import { callGemini } from "../../src/gemini/client"
 
@@ -265,5 +269,22 @@ describe("callGemini", () => {
 
     const requestBody = JSON.parse(fetchSpy.mock.calls[0]![1].body as string)
     expect(requestBody.contents[0].parts).toEqual([{ text: "prompt" }])
+  })
+
+  it("sends the Gemini API key in the x-goog-api-key header rather than the URL query string", async () => {
+    const fetchSpy = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        candidates: [{ content: { parts: [{ text: "hasil" }] } }]
+      })
+    })
+    vi.stubGlobal("fetch", fetchSpy)
+
+    await callGemini("prompt", "secret-gemini-key-123")
+
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit]
+    expect(url).not.toContain("key=")
+    expect(url).not.toContain("secret-gemini-key-123")
+    expect((init.headers as Record<string, string>)["x-goog-api-key"]).toBe("secret-gemini-key-123")
   })
 })
