@@ -6,7 +6,7 @@
 import type { Env } from "../config/env"
 import { isCanaryEnabled } from "../config/env"
 import { safeLog } from "../privacy/logGuard"
-import { sendAlert } from "../ops/alert"
+import { sendAlert, hasAlertChannel } from "../ops/alert"
 import { runTextTranslation } from "../translate/providerRouter"
 
 // 金絲雀訊息刻意用 2026-09-19 事故那種形狀：多行、多科別、有醫院與人名、有日期與時間。
@@ -77,7 +77,8 @@ export const runTranslationCanary = async (env: Env): Promise<CanaryResult> => {
   }
 
   // 告警管道沒設定的話，金絲雀再準也沒人收得到——這本身就是要修的維運缺口，明確記一筆。
-  if (!env.ALERT_LINE_USER_ID) safeLog({ type: "canary_alert_channel_unconfigured" })
+  // LINE 與備援 webhook 任一有設就算有管道；只看 ALERT_LINE_USER_ID 會在「只設 webhook」時誤報缺口。
+  if (!hasAlertChannel(env)) safeLog({ type: "canary_alert_channel_unconfigured" })
 
   safeLog({ type: "canary_start", detail: "text_translation" })
 

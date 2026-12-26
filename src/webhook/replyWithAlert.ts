@@ -5,9 +5,15 @@
 import type { Env } from "../config/env"
 import { replyMessage, replyFlexMessage } from "../line/replyClient"
 import { safeLog } from "../privacy/logGuard"
-import { sendAlert } from "../ops/alert"
+import { sendThrottledAlert } from "../ops/alert"
 
 type QuickReplyItems = Parameters<typeof replyMessage>[3]
+
+// 回覆失敗多半是 LINE token／服務層級的問題，會讓之後每一則回覆都失敗，所以必須節流，否則一次故障就洗版並燒光推播額度。
+// 以 alertReason 分鍵：呼叫端傳入的都是程式內的固定字串（如「回覆使用者失敗（文字訊息）」），集合有限，
+// 不同功能各自至少通知一次；呼叫端不可把使用者內容放進 alertReason。
+const alertReplyFailed = (alertReason: string, env: Env): Promise<boolean> =>
+  sendThrottledAlert(`reply-failed:${alertReason}`, alertReason, env)
 
 // 回傳 sent 而不是直接吞掉：扣量必須只在「真的回覆成功」時才進行，呼叫端需要這個結果。
 // 注意額度不足的婉拒訊息「不」走這裡：那條路徑刻意不寫 line_reply_start／webhook_reply_sent，也不告警。
@@ -21,7 +27,7 @@ export const replyTextWithAlert = async (
   safeLog({ type: "line_reply_start" })
   const sent = await replyMessage(replyToken, text, env.LINE_CHANNEL_ACCESS_TOKEN, quickReplyItems)
   safeLog({ type: "webhook_reply_sent", status: sent ? 200 : 500 })
-  if (!sent) await sendAlert(alertReason, env)
+  if (!sent) await alertReplyFailed(alertReason, env)
   return sent
 }
 
@@ -40,6 +46,6 @@ export const replyFlexWithAlert = async (
     env.LINE_CHANNEL_ACCESS_TOKEN
   )
   safeLog({ type: "webhook_reply_sent", status: sent ? 200 : 500 })
-  if (!sent) await sendAlert(alertReason, env)
+  if (!sent) await alertReplyFailed(alertReason, env)
   return sent
 }

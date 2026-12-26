@@ -86,6 +86,33 @@ Photo receipt replies use a minimal visible `。` text message with a Quick Repl
 - **為什麼要節流**：缺表時每一則訊息都會失敗，不節流會用 Push API 把 LINE 官方帳號的月訊息額度燒光，之後金流對帳告警反而發不出去。金流告警每一筆都要人工處理，故意不走節流。
 - **不做的（後續）**：部署前自動檢查 schema 版本的 gate；不依賴 LINE 的備援告警通道。
 
+## 告警節流全面化與非 LINE 備援通道（2026-12 告警可靠性盤點）
+
+上一節只把額度層的兩個 `catch` 改成節流告警，但其他「每則訊息都可能觸發」的告警仍直接呼叫 `sendAlert`，一次上游故障同樣會洗版並燒光 LINE 月推播額度；而且告警與機器人共用同一把 LINE channel token，token 失效或額度用完時告警會跟著一起失效——正好是最需要通知的時刻。
+
+- **改走 `sendThrottledAlert` 的呼叫端與節流鍵**（鍵只用固定類別，不帶使用者內容或 ID，確保集合有限）：
+  - 三條 webhook handler 的 `catch`：`webhook-failed:text|photo|audio`。
+  - `src/webhook/replyWithAlert.ts` 的回覆失敗：`reply-failed:<alertReason>`；`alertReason` 都是程式內固定字串，不同功能各自至少通知一次。
+  - `src/translate/providerRouter.ts` 的 chain 用盡：`translation-chain-exhausted:<step>`；分 step 是因為文字與語音逐字稿可能是不同 provider 壞掉。
+- **刻意維持直接 `sendAlert` 的呼叫端**：`src/routes/payment.ts`（每一筆金流異常都要人工對帳，節流會吞掉第二筆）與 `src/ops/canary.ts`（已有自己的 KV 去重與恢復通知，再疊一層節流會擋掉「已恢復」）。
+- **備援通道 `ALERT_WEBHOOK_URL`（選填 secret）**：`sendAlert` 先推 LINE，LINE 未設定或推播失敗時才 POST `{ "text", "content" }` 到該 URL（Slack 相容讀 `text`、Discord 讀 `content`，未知欄位兩邊都忽略）。只接受 `https://`、3 秒逾時（`AbortController`，可被測試假計時器控制）、log 只記狀態碼，URL 本身是寫入權杖所以絕不寫入 log。回傳值是「任一通道送達」，因此節流鍵與金絲雀去重在 LINE 掛掉但備援送達時也會正確記為已通知。設定方式：`npx wrangler secret put ALERT_WEBHOOK_URL`（不可放進 wrangler `vars`）。
+- **Rejected alternatives**：
+  - *每則告警 LINE 與 webhook 雙發*：平常同一事件會在兩處各響一次，造成疲勞；改成 fallback，LINE 沒設定時 webhook 自然成為唯一通道。
+  - *新增 `ALERT_WEBHOOK_KIND` 區分 Slack／Discord 格式*：多一個容易設錯的變數；同時帶 `text` 與 `content` 就能涵蓋兩者。
+  - *把付款告警也節流*：違反「每筆都要人工處理」的前提。
+  - *所有回覆失敗共用一個節流鍵*：根因相同時確實比較安靜，但會讓「只有某個卡片壞掉」的情況被其他類別吞掉；維持有限的分鍵。
+
+### 金絲雀何時、如何重新啟用
+
+金絲雀目前仍是 `CANARY_ENABLED=false`（本次**不**改設定）。重新啟用的前提與步驟：
+
+1. 先確認至少有一個告警通道能送達：設定 `ALERT_LINE_USER_ID`，**建議同時設定 `ALERT_WEBHOOK_URL`**——LINE token 失效時，金絲雀偵測到的正是這種故障，只有備援通道收得到。`runTranslationCanary()` 現在以「任一通道有設定」判斷是否記 `canary_alert_channel_unconfigured`。
+2. 先處理 Issue #106 的誤報根因（例如驗證條件過嚴或 provider 抖動），否則重新打開只會再被靜音。
+3. 在正式環境的 `wrangler.jsonc` 把 `CANARY_ENABLED` 改成 `"true"`（或移除該行；判讀是 fail-open），走一般發布流程部署；staging 維持 `"crons": []`。
+4. 打開後觀察 24 小時的 `canary_pass`／`canary_attempt_failed` log，確認沒有重複誤報。
+
+**後續（不在本次範圍）**：金絲雀只覆蓋文字翻譯；語音逐字稿與照片辨識沒有主動偵測，需要另做「媒體金絲雀」（固定的虛構音檔／圖片走真實 provider），並評估其額外的 API 成本。
+
 ## Webhook 模組拆分（Issue #51）
 
 `src/routes/webhook.ts` 原本一個檔就扛下路由、簽章驗證、白名單、指令攔截與文字／語音／照片三條流程，導致每個 PAYG issue 都改同一個檔、互相衝突。這次把它拆成「路由層 + 一個 handler 目錄」，**純搬移、不改任何對外行為**：同樣的 webhook payload 走出來的回覆內容、扣量時機與告警條件都與拆分前一致。
