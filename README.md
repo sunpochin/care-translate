@@ -2,19 +2,30 @@
 <!-- 所在層：repository root，是維護者與新加入者的第一份入口文件。 -->
 <!-- 主要關聯：協作規則以 AGENTS.md 為唯一來源，技術決策與資料流見 TECHNICAL.md，工具轉接說明見 CLAUDE.md。 -->
 
-# LINE Gemini Care Translator
+# 好溝通翻譯 Care-translate（LINE Gemini Care Translator）
 
-![CI](https://github.com/sunpochin/indo-tw-translate-bot/actions/workflows/ci.yml/badge.svg)
-![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/sunpochin/indo-tw-translate-bot/main/badges/coverage.json)
+![CI](https://github.com/sunpochin/care-translate/actions/workflows/ci.yml/badge.svg)
+![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/sunpochin/care-translate/main/badges/coverage.json)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?logo=typescript&logoColor=white)
 ![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare&logoColor=white)
 ![Hono](https://img.shields.io/badge/Hono-4-E36002?logo=hono&logoColor=white)
-![Gemini](https://img.shields.io/badge/Gemini-2.5--flash--lite-4285F4?logo=googlegemini&logoColor=white)
-![License](https://img.shields.io/github/license/sunpochin/indo-tw-translate-bot)
+![LLM](https://img.shields.io/badge/LLM-OpenAI%20%2B%20Gemini-4285F4)
+![License](https://img.shields.io/github/license/sunpochin/care-translate)
 
 私人 LINE bot，協助台灣家庭與印尼籍看護之間用繁體中文/印尼文互相翻譯，語氣溫暖、不做醫療診斷。詳細規格見 [CLAUDE.md](CLAUDE.md)。
 
-想知道這個專案處理過什麼真實的生產環境事故（例如訊息「已讀不回」的根因排查），可以看 [POSTMORTEM.md](POSTMORTEM.md)——裡面也用白話文解釋了 webhook、race condition、fail-closed 這些名詞。
+想知道這個專案處理過什麼真實的生產環境事故（例如訊息「已讀不回」與長訊息推理額度耗盡的根因排查），可以看 [POSTMORTEM.md](POSTMORTEM.md)——裡面也用白話文解釋了 webhook、race condition、fail-closed 這些名詞。
+
+## 專案亮點與工程導覽
+
+- **架構與可靠性**：Cloudflare Workers + Hono 4 Serverless Edge 架構；`POST /webhook` 先以 Web Crypto API 驗證 HMAC-SHA256（raw body）並立即回 200，再以 `waitUntil` 背景處理避免 LINE 逾時；透過翻譯 Provider Router 抽象層實現 OpenAI / Gemini 任務分層與備援（見 [TECHNICAL.md](TECHNICAL.md)、[docs/AGENT_MAP.md](docs/AGENT_MAP.md)）。
+- **品質工程、AI 評測與安全防線**：
+  - 900+ 支自動化測試（Vitest + Miniflare 真實 D1 SQLite 驗證帳本冪等扣款、跨月重置與訂閱權益降級）與 98% 語句覆蓋率。
+  - **54 題**雙語照護翻譯評測規格與可執行硬性規則檢查（分層檢核人物方向、否定、數字／劑量／跨國日期與 `setengah 9` 等陷阱，禁止合併成單一加權分數，見 [docs/quality/care-translation-benchmark.md](docs/quality/care-translation-benchmark.md)；實際打 API 跑分腳本由本機帶金鑰手動執行）。
+  - **16 類、245 題**確定性照護危險訊號偵測規則與語料（涵蓋否定／假設／病史／問句抑制，量測數值一律解析比較不寫正則區間，刻意不依賴 LLM 以確保翻譯中斷時仍可運作，見 [docs/safety/danger-signal-detection.md](docs/safety/danger-signal-detection.md)）。
+- **產品定價、風控與合規閘門**：PAYG 預付用量包與成本加權 `units`（本地短句 0／Gemini 文字 1／OpenAI 3／語音每 30 秒 5／照片 5）、每日 30 units 軟限流、每戶每月 NT$50 上限、藍新金流冪等 callback 狀態機，以及 `PAYMENTS_ENABLED` fail-closed 發布開關（審核通過前維持免費推廣期、對外僅呈現價目卡而不建立測試訂單，見 [docs/product/payg-pricing-mvp.md](docs/product/payg-pricing-mvp.md)、[docs/payment/newebpay-prepaid.md](docs/payment/newebpay-prepaid.md)、[docs/product/entitlement-model.md](docs/product/entitlement-model.md)）。
+- **真實 Production 事故回顧**：完整記錄 Webhook 同步逾時（`Canceled`）與長訊息推理 token 吃光 `max_output_tokens` 導致假備援靜默失敗的根因排查與回歸測試（見 [POSTMORTEM.md](POSTMORTEM.md)）。
+- **多 Agent 協作治理**：以 [AGENTS.md](AGENTS.md) 為單一真理來源，搭配 [CLAUDE.md](CLAUDE.md) 與 [GEMINI.md](GEMINI.md) 薄轉接器，落實 Review Feedback Gate、生產發布隔離與資料隱私邊界。
 
 ## 開發
 
@@ -149,8 +160,8 @@ npx wrangler d1 execute bahasa-bot-db --remote --file=./src/db/schema.sql
 - 繁體中文訊息 → 應收到印尼文翻譯（純內容，無標題、無重複原文、無額外說明）
 - 印尼文訊息 → 應收到繁體中文翻譯（純內容，無標題、無重複原文、無額外說明）
 - 含危險詞的訊息（例如「阿公剛剛胸痛」）→ 回覆應附加「這可能需要立即聯絡家人或醫療人員。」，若有設定 `EMERGENCY_CONTACT` 應該還會多附上那支電話號碼
-- **語音訊息**（傳中文或印尼文語音給 bot）→ 會自動偵測語音內容是中文還是印尼文，回覆該語言的逐字稿加上另一種語言的翻譯（中文語音回「中文逐字稿＋印尼文翻譯」，印尼文語音回「印尼文逐字稿＋中文翻譯」）。⚠️ 這個功能只有單元測試（mock 掉 LINE/Gemini 的呼叫）覆蓋過，還沒有用真的語音檔案在 production 上實測過，是這次新功能裡風險最高的一個，請優先測試這個，如果有問題把 Cloudflare Logs 貼給我
-- **照片訊息**（拍藥單、藥袋、回診/掛號單傳給 bot）→ 有設定 `BOT_KV` 時，先收到一則帶「Baca Teks / 讀取文字」快速回覆按鈕的訊息，按下按鈕才會真正辨識並扣量；沒有設定 `BOT_KV` 則會直接辨識。辨識完成後應收到固定格式的回覆，依序包含「辨識原文」「印尼文翻譯」「中文摘要」「需要確認的地方」四段；照片太模糊或角度不對時，回覆應該老實說看不清楚並請重新拍攝，不會捏造內容。⚠️ 這個功能也還沒用真的照片在 production 上實測過，請優先測試
+- **語音訊息**（傳中文或印尼文語音給 bot）→ 會自動偵測語音內容是中文還是印尼文，回覆該語言的逐字稿加上另一種語言的翻譯（中文語音回「中文逐字稿＋印尼文翻譯」，印尼文語音回「印尼文逐字稿＋中文翻譯」）。可先於本機帶 `GEMINI_API_KEY` 執行 `npm run verify:audio` 驗證 `scripts/fixtures/audio/` 合成語音檔，並在 LINE 實測時搭配 `wrangler tail` 觀察 `audio_content_fetch_*` 與 `gemini_call_*` checkpoint。
+- **照片訊息**（拍藥單、藥袋、回診/掛號單傳給 bot）→ 有設定 `BOT_KV` 時，先收到一則帶「Baca Teks / 讀取文字」快速回覆按鈕的訊息，按下按鈕才會真正辨識並扣量；沒有設定 `BOT_KV` 則會直接辨識。辨識完成後應收到固定格式的回覆，依序包含「辨識原文」「印尼文翻譯」「中文摘要」「需要確認的地方」四段；照片太模糊或角度不對時，回覆應該老實說看不清楚並請重新拍攝，不會捏造內容。LINE 實測時可搭配 `wrangler tail` 觀察 `photo_content_fetch_*` 與 `gemini_call_*` checkpoint。
 
 ## 安全注意事項
 
@@ -182,17 +193,6 @@ Webhook URL 少填 `/webhook` 路徑。這個 Worker 根目錄 `/` 沒有實作�
 
 修法（已經是目前的架構，`src/routes/webhook.ts`）：驗證完簽章、解析完事件就馬上 `return c.text("ok", 200)`，實際呼叫 Gemini + 送 LINE Reply 的邏輯（`processTextEvent`，實作在 `src/webhook/textHandler.ts`）丟進 `c.executionCtx.waitUntil(...)` 在背景跑，不卡住要回給 LINE 的 HTTP response。**之後如果要改這條 route，不要把 Gemini/LINE 呼叫改回同步 await 在 response 之前**，否則同樣的 `Canceled` 問題會再發生。
 
-## AI 協同開發與規則架構 (AI Rule Architecture)
-
-本專案採用 **單一真理來源與薄轉接器 (Single Source of Truth + Thin Adapters)** 架構，確保所有 AI 輔助工具在開發時保持一致的工程標準：
-
-- **最高憲法 [AGENTS.md](AGENTS.md)**：包含所有 AI Agent（Claude Code、Antigravity/Gemini、Cursor 等）共通的最高原則、小朋友解說 (ELI5)、繁體中文為什麼註解、Pull Request CI 線上測試閘門與安全界線。
-- **Gemini 轉接卡 [GEMINI.md](GEMINI.md)**：專屬 Antigravity / Gemini 的輕量轉接器，指引遵循 `AGENTS.md` 並專注於架構規劃、UI 原型與輔助測試。
-- **Claude 轉接卡 [CLAUDE.md](CLAUDE.md)**：專屬 Claude Code 的輕量轉接器，指引遵循 `AGENTS.md` 並負責核心工程重構與最終程式碼審查。
-
-
-完整的事故回顧報告、以及 webhook、race condition、fail-closed 這些名詞的白話文解釋，見 [POSTMORTEM.md](POSTMORTEM.md)。
-
 ### Gemini 回 429 / 503
 Google 那邊暫時過載或超過速率限制，`src/gemini/client.ts` 已經內建重試一次（等 500ms 後重試），失敗才會真的回傳 `null` 讓使用者收到「抱歉，目前無法完成翻譯」的 fallback 訊息。如果頻繁出現，考慮換更寬鬆的 `GEMINI_MODEL` 或跟 Google 那邊確認額度。
 
@@ -207,3 +207,13 @@ Google 那邊暫時過載或超過速率限制，`src/gemini/client.ts` 已經�
 
 ### 照片辨識結果格式跑掉、或漏了某一段
 照片訊息固定用 `src/gemini/prompt.ts` 的 `buildPhotoTranslationPrompt`，要求 Gemini 固定輸出「辨識原文／印尼文翻譯／中文摘要／需要確認的地方」四段。如果 Gemini 沒有照指示輸出固定格式（例如少了某一段、順序跑掉），需要靠 `wrangler tail` 看 `gemini_call_end` 之後實際送給 LINE 的內容判斷；這個功能沒有額外的程式碼去解析或校正這四段的格式，完全依賴 Gemini 照提示詞輸出。
+
+## AI 協同開發與規則架構 (AI Rule Architecture)
+
+本專案採用 **單一真理來源與薄轉接器 (Single Source of Truth + Thin Adapters)** 架構，確保所有 AI 輔助工具在開發時保持一致的工程標準：
+
+- **最高憲法 [AGENTS.md](AGENTS.md)**：包含所有 AI Agent（Claude Code、Antigravity/Gemini、Cursor 等）共通的最高原則、小朋友解說 (ELI5)、繁體中文為什麼註解、Pull Request CI 線上測試閘門與安全界線。
+- **Gemini 轉接卡 [GEMINI.md](GEMINI.md)**：專屬 Antigravity / Gemini 的輕量轉接器，指引遵循 `AGENTS.md` 並專注於架構規劃、UI 原型與輔助測試。
+- **Claude 轉接卡 [CLAUDE.md](CLAUDE.md)**：專屬 Claude Code 的輕量轉接器，指引遵循 `AGENTS.md` 並負責核心工程重構與最終程式碼審查。
+
+完整的事故回顧報告、以及 webhook、race condition、fail-closed 這些名詞的白話文解釋，見 [POSTMORTEM.md](POSTMORTEM.md)。
