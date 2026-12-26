@@ -10,6 +10,7 @@ import { safeLog } from "../privacy/logGuard"
 import { ensureWallet, recordUsageEvent, type UsageEventResult } from "../db/ledger"
 import { activeEntitlementColumnsSql, PREMIUM_TIER, toSqlTimestamp } from "../db/entitlements"
 import { pushMessage } from "../line/pushClient"
+import { sendThrottledAlert } from "../ops/alert"
 
 // 推廣期限時加碼的每月免費額度（Issue #89）。這不是新的常態值：推廣結束後會調回 100，
 // 屆時 NT$10 小包（100 units）剛好等於「再買一個月的量」，所以所有對外文案都必須寫明「推廣期」，
@@ -281,6 +282,8 @@ const loadTenantQuotaRow = async (
     // 那時整句會因為 no such table 失敗；這個錯誤絕對不能冒到外層的 catch——外層會走「一律放行」的降級路徑，
     // 等於在資料表補上之前所有人都免費翻譯而且扣不到款（Issue #83 的同一種損失）。
     // 因此退回不含權益欄位的原始查詢，行為與這次改版前完全相同；權益一律視為不存在。
+    // 這個退路只救「權益表還沒建」；連 wallets 都沒有時它一樣會失敗、落到外層 catch——那裡現在會發節流告警，
+    // 不再像 2026-12 正式 D1 缺表那次一樣完全沒有人知道。
     safeLog({ type: "quota_entitlement_tables_unavailable" })
     const legacy = await db
       .prepare(
@@ -528,6 +531,13 @@ const evaluateMonthlyQuota = async (
       }
     } catch {
       safeLog({ type: "quota_db_query_failed" })
+      // 這裡失敗後會走下面的「一律放行」：刻意不擋看護翻譯，但等於這段期間不受額度控管。
+      // 2026-12 正式 D1 缺 wallets 等表時就是靜悄悄地停在這條路上、沒有人知道，所以一定要告警（節流避免洗版）。
+      await sendThrottledAlert(
+        "quota_db_query_failed",
+        "額度查詢失敗（D1 查詢錯誤，可能缺表或 schema 未套用），目前一律放行、不受額度控管，請檢查 D1。",
+        env
+      )
     }
   }
 
@@ -627,6 +637,12 @@ export const incrementQuotaUsage = async (
       })
     } catch {
       safeLog({ type: "quota_db_increment_failed" })
+      // 翻譯已經回給使用者，只是帳本寫不進去：使用者不受影響，但這筆用量沒扣到，長期下來就是免費翻譯。
+      await sendThrottledAlert(
+        "quota_db_increment_failed",
+        "扣量寫入失敗（D1 帳本錯誤，可能缺表或 schema 未套用），翻譯照常回覆但沒有扣到額度，請檢查 D1。",
+        env
+      )
       return { accepted: false, duplicate: false }
     }
   } else {
