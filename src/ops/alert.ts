@@ -5,10 +5,11 @@
 // src/translate/providerRouter.ts、src/routes/payment.ts 與 src/ops/canary.ts。
 
 import type { Env } from "../config/env"
-import { LINE_PUSH_TIMEOUT_MS, pushMessage } from "../line/pushClient"
+import { pushMessage } from "../line/pushClient"
 import { safeLog } from "../privacy/logGuard"
 
-export const ALERT_DELIVERY_TIMEOUT_MS = LINE_PUSH_TIMEOUT_MS
+// 維持與 pushClient 相同的 3 秒上限，但不從 pushClient 匯入常數，以免只 mock pushMessage 的既有路由測試缺具名匯出。
+export const ALERT_DELIVERY_TIMEOUT_MS = 3_000
 
 // 回傳「這則告警是否真的送到」。多數呼叫端（webhook 的 catch）不在意結果，忽略即可；
 // 但會依告警結果做決策的呼叫端（src/ops/canary.ts 的去重）必須拿得到，
