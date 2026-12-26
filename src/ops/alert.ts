@@ -6,12 +6,13 @@
 // src/routes/payment.ts 與 src/ops/canary.ts（以上刻意直接走 sendAlert）。
 
 import type { Env } from "../config/env"
-import { LINE_PUSH_TIMEOUT_MS, pushMessage } from "../line/pushClient"
+import { pushMessage } from "../line/pushClient"
 import { safeLog } from "../privacy/logGuard"
 
 const ALERT_PREFIX = "⚠️ indo-tw-translate-bot 告警"
 
-export const ALERT_DELIVERY_TIMEOUT_MS = LINE_PUSH_TIMEOUT_MS
+// 維持與 pushClient 相同的 3 秒上限，但不從 pushClient 匯入常數，以免只 mock pushMessage 的既有路由測試缺具名匯出。
+export const ALERT_DELIVERY_TIMEOUT_MS = 3_000
 
 // 備援 webhook 的逾時：告警是在 webhook 背景工作或 cron 裡送的，對方卡住時不能把整個 Worker 執行拖到上限；
 // 3 秒對 Discord／Slack 這類 webhook 綽綽有餘，送不到就當失敗，交給節流／金絲雀的「未送達會重試」語意處理。
