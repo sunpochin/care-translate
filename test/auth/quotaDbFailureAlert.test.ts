@@ -4,7 +4,11 @@
 
 import { describe, it, expect, vi, afterEach } from "vitest"
 import { checkQuota, incrementQuotaUsage } from "../../src/auth/quota"
-import { sendThrottledAlert, ALERT_THROTTLE_SECONDS } from "../../src/ops/alert"
+import {
+  ALERT_DELIVERY_TIMEOUT_MS,
+  ALERT_THROTTLE_SECONDS,
+  sendThrottledAlert
+} from "../../src/ops/alert"
 import type { Env } from "../../src/config/env"
 
 // 模擬「資料表不存在」：任何 SQL 都丟出 D1 的 no such table 錯誤。
@@ -61,6 +65,7 @@ const pushTexts = (fetchSpy: ReturnType<typeof vi.fn>): string[] =>
 
 describe("D1 失敗時的額度告警", () => {
   afterEach(() => {
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   })
 
@@ -112,6 +117,7 @@ describe("D1 失敗時的額度告警", () => {
 
 describe("sendThrottledAlert", () => {
   afterEach(() => {
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   })
 
@@ -148,5 +154,78 @@ describe("sendThrottledAlert", () => {
     await sendThrottledAlert("k", "summary", env)
 
     expect(fetchSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it("20 筆併發呼叫共用同一個節流鍵時，in-flight 協調只會發送一則推播", async () => {
+    let releasePush!: () => void
+    const pushGate = new Promise<void>((resolve) => {
+      releasePush = resolve
+    })
+    const fetchSpy = vi.fn().mockImplementation(async () => {
+      await pushGate
+      return { ok: true }
+    })
+    vi.stubGlobal("fetch", fetchSpy)
+    const { kv, store } = memoryKv()
+    const env = buildEnv(kv)
+
+    const batch = Promise.all(Array.from({ length: 20 }, () => checkQuota(TENANT, env, 1)))
+    releasePush()
+    const results = await batch
+
+    expect(results.every((r) => r.allowed)).toBe(true)
+    expect(pushTexts(fetchSpy)).toHaveLength(1)
+    expect(store.get("alert-throttle:quota_db_query_failed")).toBe("1")
+  })
+
+  it("併發推播失敗時不寫入節流鍵，後續呼叫仍會重試直到成功", async () => {
+    let releaseFirstWave!: () => void
+    const firstWaveGate = new Promise<void>((resolve) => {
+      releaseFirstWave = resolve
+    })
+    let callCount = 0
+    const fetchSpy = vi.fn().mockImplementation(async () => {
+      callCount += 1
+      if (callCount === 1) {
+        await firstWaveGate
+        return { ok: false, status: 503 }
+      }
+      return { ok: true }
+    })
+    vi.stubGlobal("fetch", fetchSpy)
+    const { kv, store } = memoryKv()
+    const env = buildEnv(kv)
+
+    const firstWave = Promise.all([
+      sendThrottledAlert("k", "summary", env),
+      sendThrottledAlert("k", "summary", env)
+    ])
+    releaseFirstWave()
+    await expect(firstWave).resolves.toEqual([false, false])
+    expect(store.has("alert-throttle:k")).toBe(false)
+
+    await expect(sendThrottledAlert("k", "summary", env)).resolves.toBe(true)
+    expect(fetchSpy).toHaveBeenCalledTimes(2)
+    expect(store.get("alert-throttle:k")).toBe("1")
+  })
+
+  it("LINE Push 卡死時會在 ALERT_DELIVERY_TIMEOUT_MS 內結束告警並回傳 checkQuota 放行結果", async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (String(url).includes("/message/push")) {
+          return new Promise(() => undefined)
+        }
+        return Promise.resolve({ ok: false, status: 404 })
+      })
+    )
+    const { kv, store } = memoryKv()
+
+    const pending = checkQuota(TENANT, buildEnv(kv), 1)
+    await vi.advanceTimersByTimeAsync(ALERT_DELIVERY_TIMEOUT_MS)
+
+    await expect(pending).resolves.toMatchObject({ allowed: true })
+    expect(store.has("alert-throttle:quota_db_query_failed")).toBe(false)
   })
 })
