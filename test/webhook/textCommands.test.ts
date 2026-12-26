@@ -5,6 +5,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest"
 import app from "../../src/index"
 import { TEST_ENV, signBody, createExecutionContext } from "../helpers/webhook"
+import { verifyCheckoutLink } from "../../src/payment/checkoutLink"
 
 describe("POST /webhook 系統指令", () => {
   afterEach(() => {
@@ -131,7 +132,12 @@ describe("POST /webhook 系統指令", () => {
           headers: { "x-line-signature": signature, "Content-Type": "application/json" },
           body: rawBody
         },
-        { ...TEST_ENV, DB: mockDb, PAYMENTS_ENABLED: "true" },
+        {
+          ...TEST_ENV,
+          DB: mockDb,
+          PAYMENTS_ENABLED: "true",
+          CHECKOUT_LINK_SECRET: "test-checkout-sec"
+        },
         ctx
       )
       await waitForBackgroundTasks()
@@ -147,6 +153,19 @@ describe("POST /webhook 系統指令", () => {
       const flexJson = JSON.stringify(lineBody.messages[0].contents)
       expect(flexJson).toContain("NT$10 ・ 100 units")
       expect(flexJson).toContain("tenantId=U-topup-user")
+      const urlMatch = flexJson.match(/https:\/\/[^"]+\/payment\/checkout\?[^"]+/)
+      expect(urlMatch).not.toBeNull()
+      const parsed = new URL(urlMatch![0])
+      expect(
+        await verifyCheckoutLink(
+          {
+            tenantId: parsed.searchParams.get("tenantId"),
+            exp: parsed.searchParams.get("exp"),
+            sig: parsed.searchParams.get("sig")
+          },
+          "test-checkout-sec"
+        )
+      ).toBe("valid")
     })
 
     // Issue #50：/線上付款、/pay、bayar 曾經硬編「NT$ 50 / 月」訂閱制文案，跟 PAYG 預付包方向衝突，
@@ -185,7 +204,12 @@ describe("POST /webhook 系統指令", () => {
             headers: { "x-line-signature": signature, "Content-Type": "application/json" },
             body: rawBody
           },
-          { ...TEST_ENV, DB: mockDb, PAYMENTS_ENABLED: "true" },
+          {
+            ...TEST_ENV,
+            DB: mockDb,
+            PAYMENTS_ENABLED: "true",
+            CHECKOUT_LINK_SECRET: "test-checkout-sec"
+          },
           ctx
         )
         await waitForBackgroundTasks()
@@ -245,6 +269,7 @@ describe("POST /webhook 系統指令", () => {
           ...TEST_ENV,
           DB: mockDb,
           PAYMENTS_ENABLED: "true",
+          CHECKOUT_LINK_SECRET: "test-checkout-sec",
           PUBLIC_APP_ORIGIN: "https://indo-tw-translate-bot-staging.example.workers.dev"
         },
         ctx
@@ -262,6 +287,50 @@ describe("POST /webhook 系統指令", () => {
         "https://indo-tw-translate-bot-staging.example.workers.dev/payment/checkout"
       )
       expect(flexJson).not.toContain("https://indo-tw-translate-bot.example.workers.dev")
+    })
+
+    it("PAYMENTS_ENABLED 開啟但缺少 CHECKOUT_LINK_SECRET 時，回雙語暫停訊息並告警管理者（fail-closed）", async () => {
+      const fetchSpy = vi.fn().mockResolvedValue({ ok: true })
+      vi.stubGlobal("fetch", fetchSpy)
+      const { ctx, waitForBackgroundTasks } = createExecutionContext()
+
+      const rawBody = JSON.stringify({
+        destination: "x",
+        events: [
+          {
+            type: "message",
+            replyToken: "reply-missing-secret",
+            source: { type: "user", userId: "U-user" },
+            message: { type: "text", text: "/加值" }
+          }
+        ]
+      })
+
+      const response = await app.request(
+        "/webhook",
+        {
+          method: "POST",
+          headers: {
+            "x-line-signature": await signBody(rawBody),
+            "Content-Type": "application/json"
+          },
+          body: rawBody
+        },
+        { ...TEST_ENV, PAYMENTS_ENABLED: "true", ALERT_LINE_USER_ID: "U-admin" },
+        ctx
+      )
+      await waitForBackgroundTasks()
+
+      expect(response.status).toBe(200)
+      const replyCall = fetchSpy.mock.calls.find((c) => String(c[0]).includes("message/reply"))
+      const replyBody = JSON.parse(String((replyCall![1] as RequestInit).body))
+      expect(replyBody.messages[0].type).toBe("text")
+      expect(replyBody.messages[0].text).toContain("加值功能目前暫時無法使用")
+      expect(replyBody.messages[0].text).not.toContain("/payment/checkout")
+
+      const pushCall = fetchSpy.mock.calls.find((c) => String(c[0]).includes("message/push"))
+      expect(pushCall).toBeDefined()
+      expect(String((pushCall![1] as RequestInit).body)).toContain("CHECKOUT_LINK_SECRET")
     })
 
     it("當輸入 /說明 時應回傳說明提示 Flex Message", async () => {

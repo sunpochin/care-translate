@@ -646,3 +646,24 @@ To improve usability for employers and Indonesian caregivers, system commands us
 - **Use Flash-Lite for text translation**: rejected after production-style examples showed meaning-changing errors for household actions and objects. Keeping all final translation paths on Flash is simpler and safer than adding fragile routing rules.
 - **Use one cheap model for all tasks**: rejected because audio transcription and photo OCR have higher safety risk than short text translation.
 - **Replace every Gemini path at once**: rejected because the reported quality gap is limited to text translation; changing audio and photo together would enlarge the safety and rollback surface without evidence.
+
+## 加值連結簽章與對外網域（checkout signed link）
+
+過去 `/payment/checkout` 的 `GET` 與 `POST` 僅以正規式檢查 `tenantId` 形狀，未驗證連結是否由 bot 簽發，任何人只要改網址裡的 `tenantId` 就能替任意（甚至不存在的）租戶建立 pending 訂單、寫入 `tenants` 資料表並佔住每戶每月 NT\$50 加值上限。同時，`POST /payment/checkout` 送給藍新的 `NotifyURL`／`ReturnURL`／`ClientBackURL` 也直接從 `c.req.url` 推算網域。本次修改如下：
+
+1. **HMAC-SHA256 簽章加值連結（`src/payment/checkoutLink.ts`）**：
+   - `/加值`、`/線上付款`（`src/webhook/textCommands.ts`）透過 `buildSignedCheckoutUrl` 簽發帶 `tenantId`、`exp`（有效 60 分鐘，`CHECKOUT_LINK_TTL_SECONDS = 3600`）與 `sig`（base64url）的結帳連結；簽章內容帶版本前綴 `care-translate/checkout-link/v1\n<tenantId>\n<exp>`。
+   - `/payment/checkout` `GET` 與 `POST` 在碰觸 D1 `tenants`／`prepaid_orders` 之前以 `crypto.subtle.verify`（常數時間比對）驗章，並將簽章欄位以 `<input type="hidden">` 帶入表單提交。過期回 `403 EXPIRED_LINK_PAGE`，缺少／竄改回 `403 INVALID_LINK_PAGE`。
+   - **獨立密鑰且 fail-closed**：使用獨立 Worker secret `CHECKOUT_LINK_SECRET`（不共用 `LINE_CHANNEL_SECRET`，避免任一邊輪替密鑰影響另一邊）。當 `PAYMENTS_ENABLED="true"` 卻未設定 `CHECKOUT_LINK_SECRET` 時，`/加值` 回雙語暫停提示並發送 `sendAlert`，`/payment/checkout` 回 `503 UNAVAILABLE_PAGE`，絕不退回成未簽章模式。
+   - 允許合法的新 LINE 使用者在還沒翻譯過任何訊息之前就先 `/加值`（只要持有 bot 在群組／對話簽出的有效連結，建單仍照舊建立錢包列，不會誤擋新戶）。
+2. **`POST /payment/checkout` 優先使用 `PUBLIC_APP_ORIGIN`（`src/routes/payment.ts`）**：
+   - 改為 `getPublicAppOrigin(c.env) ?? new URL(c.req.url).origin`，確保送給藍新的回呼／回傳網址以部署設定為準，只有在未設定（本機或測試）時才退回請求本身的 origin。
+3. **`mismatch` 回傳頁 `/客服` 文案修正**：
+   - `RETURN_PAGE_COPY.mismatch` 曾指引使用者「傳送 `/客服`」，但程式沒有這個指令，傳了會被當成一般訊息翻譯或遭陌生人私訊閘門擋下。改為請使用者先截圖保留畫面，再透過 LINE 聯繫我們（專屬 `/客服` 指令列為後續產品功能決定）。
+
+### Rejected alternatives
+
+- **共用 `LINE_CHANNEL_SECRET`**：輪替 LINE webhook 密鑰會讓進行中的結帳連結全部失效，反之亦然，違反密鑰隔離原則。
+- **在 KV 存一次性 nonce 表格**：需要額外 KV 寫入與清理，在使用者打開頁面後又重新整理或送出表單時容易把正常結帳踢掉；短期 60 分鐘 TTL＋已存在的每月 NT\$50 上限已足夠封住跨戶濫用。
+- **密鑰未設定時退回允許未簽章連結**：等於部署漏設密鑰時靜默關閉保護，高風險付款入口必須 fail-closed。
+

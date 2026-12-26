@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import app from "../../src/index"
 import type { Env } from "../../src/config/env"
 import { computeTradeSha, encryptAES256CBC } from "../../src/payment/newebpay"
+import { signCheckoutLink } from "../../src/payment/checkoutLink"
 import { pushMessage } from "../../src/line/pushClient"
 import { createTestD1, fakeLineUserId, type TestD1 } from "../helpers/d1"
 import { FREE_MONTHLY_LIMIT_UNITS } from "../../src/auth/quota"
@@ -33,7 +34,11 @@ beforeAll(async () => {
     NEWEBPAY_HASH_IV: testIv,
     DB: d1.db
   }
-  enabledEnv = { ...disabledEnv, PAYMENTS_ENABLED: "true" }
+  enabledEnv = {
+    ...disabledEnv,
+    PAYMENTS_ENABLED: "true",
+    CHECKOUT_LINK_SECRET: "test-checkout-link-secret"
+  }
 }, 30_000)
 
 afterAll(async () => {
@@ -112,9 +117,10 @@ describe("推廣期關閉付費入口（PAYMENTS_ENABLED 未設定）", () => {
     const tenantId = fakeLineUserId()
 
     // 先在旗標開啟的狀態建立一張真的訂單，模擬「關閉付費入口之前就已經在付款中」的使用者。
+    const signed = await signCheckoutLink(tenantId, enabledEnv.CHECKOUT_LINK_SECRET!)
     const checkoutRes = await formRequest(
       "/payment/checkout",
-      { tenantId, productId: "pack_100" },
+      { ...signed, productId: "pack_100" },
       enabledEnv
     )
     expect(checkoutRes.status).toBe(200)
