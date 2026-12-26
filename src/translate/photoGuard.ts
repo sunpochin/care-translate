@@ -139,6 +139,20 @@ const CHINESE_NUMERAL_TOKEN_PATTERN = new RegExp(
   `[${CHINESE_NUMERAL_CHARS}]+(?:(?:[點点]|分之|又)[${CHINESE_NUMERAL_CHARS}]+)*`,
   "g"
 )
+// 「一顆半」「兩湯匙半」「一個半小時」裡的整數部分被後面的「半」加上了 0.5，必須先整段抽出並遮掉原字，
+// 否則「一顆半」會把 1 放進允許集合，讓「每次 1 顆」漏報。
+// 「個半」後面本來就會接名詞（一個半月、一個半小時）；其他量詞若「半」後面緊接另一個劑量量詞（如「一次半顆」），
+// 代表「半」屬於下一個詞組（一次 + 半顆），用負向預查保留給下面的獨立「半＋量詞」規則處理。
+const DOSE_UNIT_HEAD_CHARS = "顆粒錠片包袋匙湯茶滴瓶罐支管盒排格杯碗個"
+const CHINESE_UNIT_PLUS_HALF_PATTERN = new RegExp(
+  `([${CHINESE_NUMERAL_CHARS}]+)(?:個半|(?:湯匙|茶匙|小時|鐘頭|分鐘|禮拜|星期|毫克|公克|毫升|[${DOSE_UNIT_HEAD_CHARS}天日週周月年歲岁度點点克次倍])半(?![${DOSE_UNIT_HEAD_CHARS}]))`,
+  "g"
+)
+const CHINESE_DIRECT_HALF_PATTERN = new RegExp(`([${CHINESE_NUMERAL_CHARS}]+)半`, "g")
+const STANDALONE_HALF_UNIT_PATTERN = new RegExp(
+  `半(?:湯匙|茶匙|小時|鐘頭|分鐘|禮拜|星期|[${DOSE_UNIT_HEAD_CHARS}天日週周月年])`,
+  "g"
+)
 
 const parseChineseNumeral = (raw: string): number => {
   const chars = [...raw]
@@ -211,10 +225,43 @@ const parseChineseNumeralToken = (raw: string): number | null => {
   return parseSimpleChineseDecimalOrInt(raw)
 }
 
-const extractChineseNumerals = (text: string): number[] =>
-  (text.match(CHINESE_NUMERAL_TOKEN_PATTERN) ?? [])
-    .map(parseChineseNumeralToken)
-    .filter((value): value is number => value !== null && !Number.isNaN(value))
+const extractChineseNumerals = (text: string): number[] => {
+  const values: number[] = []
+  let remaining = text
+
+  // 1. 先抽出「<整數><量詞>半」（如「一顆半」→ 1.5、「兩湯匙半」→ 2.5、「一個半小時」→ 1.5），避免整數被單獨拆出。
+  remaining = remaining.replace(CHINESE_UNIT_PLUS_HALF_PATTERN, (_full, numRaw: string) => {
+    const base = parseSimpleChineseDecimalOrInt(numRaw)
+    if (base !== null && Number.isInteger(base)) {
+      values.push(base + 0.5)
+    }
+    return " "
+  })
+
+  // 2. 處理直接相連的「一半」（0.5）或其他「<數字>半」（整段遮掉避免拆出 1）。
+  remaining = remaining.replace(CHINESE_DIRECT_HALF_PATTERN, (_full, numRaw: string) => {
+    if (numRaw === "一") {
+      values.push(0.5)
+    }
+    return " "
+  })
+
+  // 3. 獨立的「半顆」「半包」「半小時」代表 0.5。
+  remaining = remaining.replace(STANDALONE_HALF_UNIT_PATTERN, () => {
+    values.push(0.5)
+    return " "
+  })
+
+  // 4. 其餘整數、小數、分數與帶分數。
+  for (const token of remaining.match(CHINESE_NUMERAL_TOKEN_PATTERN) ?? []) {
+    const parsed = parseChineseNumeralToken(token)
+    if (parsed !== null && !Number.isNaN(parsed)) {
+      values.push(parsed)
+    }
+  }
+
+  return values
+}
 
 const MISMATCH_SUMMARY_TEXT =
   "摘要中的數字與辨識原文不一致，請以辨識原文為準並向藥師確認。\n" +

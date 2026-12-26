@@ -287,4 +287,32 @@ describe("photoGuard（Issue #72）", () => {
     )
     expect(tenThousandMismatch.failureType).toBe("number_mismatch")
   })
+
+  it("中文帶半表達式（如一顆半、兩湯匙半、半顆、一次半顆）應解析為含 0.5 的完整數值，不得漏出整數 1 放行劑量錯誤", () => {
+    const halfTabletLeak = applyPhotoGuard(
+      buildText("每次一顆半", "1 tablet sekali minum", "每次 1 顆", "無"),
+      FALLBACK
+    )
+    expect(halfTabletLeak.failureType).toBe("number_mismatch")
+    expect(halfTabletLeak.mismatchedSections).toEqual(["summary", "translation"])
+
+    const validOneAndHalf = applyPhotoGuard(
+      buildText("每次一顆半", "1,5 tablet sekali minum", "每次 1.5 顆", "無"),
+      FALLBACK
+    )
+    expect(validOneAndHalf.failureType).toBeUndefined()
+
+    const onceHalfTablet = applyPhotoGuard(
+      buildText("一次半顆", "0,5 tablet sekali minum", "每次 0.5 顆", "無"),
+      FALLBACK
+    )
+    expect(onceHalfTablet.failureType).toBeUndefined()
+
+    const eatHalfLeak = applyPhotoGuard(
+      buildText("每次吃一半", "1 tablet", "每次 1 顆", "無"),
+      FALLBACK
+    )
+    expect(eatHalfLeak.failureType).toBe("number_mismatch")
+    expect(eatHalfLeak.mismatchedSections).toEqual(["summary", "translation"])
+  })
 })

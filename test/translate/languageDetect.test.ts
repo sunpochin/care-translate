@@ -34,6 +34,14 @@ describe("detectLanguageMode", () => {
     expect(detectLanguageMode("https://hospital.example/appointment")).toBe("unknown")
   })
 
+  it("ignores medical notation, units, dosing codes, and drug names inside Chinese care instructions", () => {
+    expect(detectLanguageMode("請量 BP、HR、SpO2")).toBe("zh")
+    expect(detectLanguageMode("停用 Aspirin 100 mg QD")).toBe("zh")
+    expect(detectLanguageMode("吃 Panadol Extra 500 mg tid pc")).toBe("zh")
+    expect(detectLanguageMode("BP 120/80")).toBe("id")
+    expect(detectLanguageMode("NENEK SUDAH MINUM OBAT 普拿疼 TADI PAGI")).toBe("id")
+  })
+
   it("returns unknown for empty input", () => {
     expect(detectLanguageMode("   ")).toBe("unknown")
   })
