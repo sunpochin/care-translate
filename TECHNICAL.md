@@ -646,3 +646,26 @@ To improve usability for employers and Indonesian caregivers, system commands us
 - **Use Flash-Lite for text translation**: rejected after production-style examples showed meaning-changing errors for household actions and objects. Keeping all final translation paths on Flash is simpler and safer than adding fragile routing rules.
 - **Use one cheap model for all tasks**: rejected because audio transcription and photo OCR have higher safety risk than short text translation.
 - **Replace every Gemini path at once**: rejected because the reported quality gap is limited to text translation; changing audio and photo together would enlarge the safety and rollback surface without evidence.
+
+## 翻譯數字守門與語言判斷修正
+
+針對照片藥袋、混合語句與純數字語音的照護安全盲點，本次補強四個確定性守門：
+
+1. **照片數字雙向比對（`src/translate/photoGuard.ts`）**：
+   - 原本只檢查「中文摘要 ⊆ 辨識原文」，看護真正照著執行劑量的「印尼文翻譯」即使把 `500mg` 翻成 `50mg` 也完全不會被攔截。
+   - 改為同時比對「中文摘要 ⊆ 辨識原文」與「印尼文翻譯 ⊆ 辨識原文」，且原文集合一併解析中文整數（含萬／億）、小數、分數／帶分數與量詞帶「半」寫法（「每日三次」「零點五毫克」「四分之一顆」「一又二分之一顆」「一顆半」「半顆」→ `3`、`0.5`、`0.25`、`1.5`、`1.5`、`0.5`；不合法的複合寫法則整段排除不拆出子元件，防止 `零點五`、`四分之一` 或 `一顆半` 漏出整數子元件而放行劑量錯誤），避免合理轉寫造成誤報。
+   - 處理方式刻意不對稱：中文摘要不一致時維持整段替換（家屬還能直接看原文）；印尼文翻譯不一致時則在譯文**最前面加上雙語點名警告**列出對不上的數字，保留譯文供看護比對而非整段清空。
+2. **小數點與千分位保守解析（`parseNumberToken`）**：
+   - 修正 `0.125`、`0,125` 等開頭為 `0` 的三位小數原本會因「分隔符後剛好三位數字」被誤判為千分位、吃成整數 `125` 的 bug；同時規定整數部分超過 3 位（如 `1234.567`）亦不作千分位合併。
+   - 保留 `1.000`／`2,500` 這類雙語歧義（印尼文用 `.` 作千分位、英文／中文用 `.` 作小數點）：同寫法互相比對通過，若模型改變分隔寫法就交由使用者確認，寧可多提醒也不猜語系。
+3. **中英／印混寫語言判斷（`src/translate/languageDetect.ts`）**：
+   - 將 `detectLanguageMode` 從「出現任何一個中文字就判 `zh`」改為：純拉丁文字（不含中文字）維持判 `id`；含中文字的混寫訊息則先排除網址（僅吃 RFC 3986 ASCII URI 字元，保留緊鄰的中文與全形標點）、含數字或連字號的代碼（如 `SpO2`、`500mg`）、醫療單位／給藥頻次縮寫（`BP`、`HR`、`mg`、`QD`、`tid` 等）以及無小寫散文脈絡的專有藥名（如 `Aspirin`、`Panadol Extra`），再以「CJK 字數 `>=` 印尼文一般單字數才判 `zh`」判斷，兼顧印尼文夾帶中文藥名（`Nenek sudah minum obat 普拿疼 tadi pagi` → `id`）與短中文醫囑夾帶醫療記號（`請量 BP、HR、SpO2`、`停用 Aspirin 100 mg QD` → `zh`）。
+4. **純數字語音直通回覆（`src/webhook/audioHandler.ts`）**：
+   - 在 `detectLanguageMode` 之前先用 `isNumericOnlyContent` 偵測「500」「2 x 1」等純數字劑量／數量逐字稿（限定長度 `<= 32` 且排除含冒號的時間戳重複迴圈如 `00:01 00:01`），直接原樣雙語前綴回覆、不呼叫第二次翻譯模型，也不靜默當成 `unknown` 丟掉。
+   - **Follow-up**：目前純數字語音維持不扣額度（與舊行為「未走完二段翻譯」一致）；是否應因已消耗一次音訊轉錄呼叫而改為計費，待產品決策後另開 PR 調整。
+
+### Rejected alternatives
+
+- **照片印尼文譯文不一致時直接整段遮罩**：看護通常看不懂中文原文，清空譯文只會讓照顧現場完全無文字可讀，且日期／西元轉換也常觸發；改用前置警告並點名可疑數字較安全。
+- **用大型模型或正規式猜測 `1.000` 是小數還是千分位**：跨語系藥袋可能同時出現兩種習慣，猜錯會讓 `1mg` 與 `1000mg` 靜默通過，維持同型比對、異型提醒更保守。
+

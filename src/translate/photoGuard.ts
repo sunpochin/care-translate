@@ -1,6 +1,7 @@
 // 檔案用途：照片辨識輸出守門（Issue #72）。photoHandler 完全信任 Gemini 的自由格式輸出，
-// 沒有任何 parser；這裡加兩道便宜、確定性的檢查：四段標題是否齊全且順序正確，以及中文摘要
-// 的數字是否都能在辨識原文裡找到，攔住「模型漏輸出一段」與「摘要劑量跟原文對不上」這兩種錯誤。
+// 沒有任何 parser；這裡加便宜、確定性的檢查：四段標題是否齊全且順序正確，以及「中文摘要」與
+// 「印尼文翻譯」兩個輸出段的數字是否都能在辨識原文裡找到，攔住「模型漏輸出一段」與「劑量跟原文對不上」。
+// 數字守門的兩個方向（家屬看的中文、看護看的印尼文）設計決策見 TECHNICAL.md「翻譯數字守門與語言判斷修正」。
 // 所在層：src/translate，被 src/webhook/photoHandler.ts 呼叫；只做純字串處理，不呼叫任何外部 API。
 // 主要關聯：四段標題字串必須跟 src/gemini/prompt.ts 的 PHOTO_INSTRUCTION 完全一致，改一邊要同步改另一邊。
 
@@ -8,11 +9,15 @@ import { safeLog } from "../privacy/logGuard"
 
 export type PhotoGuardFailureType = "missing_section" | "number_mismatch"
 
+// 哪一個輸出段的數字對不上原文；兩段可能同時出錯，所以用陣列而不是再加一種 failureType。
+export type PhotoNumberMismatchSection = "summary" | "translation"
+
 export interface PhotoGuardResult {
   text: string
   // 結構不齊全時整段替換成 fallback，辨識本身不算成功，不扣量；數字不一致時辨識仍算成功，照常扣量。
   chargeable: boolean
   failureType?: PhotoGuardFailureType
+  mismatchedSections?: PhotoNumberMismatchSection[]
 }
 
 // 順序即檢查依據：四段標題必須依序出現，順序錯或缺任何一段都視為辨識不可靠。
@@ -63,7 +68,7 @@ const extractSections = (text: string): PhotoSections | null => {
   return sections
 }
 
-// 全形數字先轉半形；不比對單位與中文數字，見 TECHNICAL.md 的已知缺口說明。
+// 全形數字先轉半形；不比對單位，見 TECHNICAL.md 的已知缺口說明。
 const normalizeDigits = (text: string): string =>
   text.replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
 
@@ -73,19 +78,189 @@ const normalizeDigits = (text: string): string =>
 // Codex review：原本不分青紅皂白把逗號當千分位去掉，「0,5mg」會被吃成 5，跟「5mg」的摘要錯誤配對。
 const NUMBER_TOKEN_PATTERN = /\d+(?:[.,]\d+)?/g
 
+//
+// 千分位只在「整數部分本身像一個千分位開頭」時成立：1～3 位、且不是 0 開頭。
+// 「0.125」「0,125」永遠是小數（千分位不會以 0 開頭），舊版把它們吃成 125，摘要寫「125mg」會被判一致；
+// 「1234.567」整數部分已經超過 3 位，也不可能是千分位。
+// 「1.000」「2,500」仍然歧義（印尼文用點當千分位、用逗號當小數點；中文／英文相反），這裡維持當千分位：
+// 原文與輸出用同一個規則解析，寫法一樣就一定配對；寫法被模型改掉（例如「2.500」變「2,5」）時會判不一致、
+// 警告使用者自己確認——守門寧可多提醒一次，也不要猜哪個語言的寫法而放行。
 const parseNumberToken = (raw: string): number => {
   const match = raw.match(/^(\d+)(?:[.,](\d+))?$/)
   if (!match) return Number.NaN
-  const [, whole, fraction] = match
+  const [, whole = "", fraction] = match
   if (fraction === undefined) return Number(whole)
-  if (fraction.length === 3) return Number(whole + fraction)
+  const couldBeThousands = fraction.length === 3 && whole.length <= 3 && !whole.startsWith("0")
+  if (couldBeThousands) return Number(whole + fraction)
   return Number(`${whole}.${fraction}`)
 }
 
-const extractNumbers = (text: string): number[] => {
+const extractNumberTokens = (text: string): { token: string; value: number }[] => {
   const normalized = normalizeDigits(text)
   const matches = normalized.match(NUMBER_TOKEN_PATTERN) ?? []
-  return matches.map(parseNumberToken).filter((n) => !Number.isNaN(n))
+  return matches
+    .map((token) => ({ token, value: parseNumberToken(token) }))
+    .filter(({ value }) => !Number.isNaN(value))
+}
+
+const extractNumbers = (text: string): number[] =>
+  extractNumberTokens(text).map(({ value }) => value)
+
+// 藥袋原文常用中文數字（「每日三次」），印尼文翻譯則幾乎一定寫成阿拉伯數字（「3 kali sehari」）。
+// 只用阿拉伯數字當原文集合的話，印尼文方向的檢查幾乎每張藥袋都會誤報，所以原文額外加入中文數字的值。
+// 這只會「放寬」原文集合（例如「一般」也會貢獻 1），不會讓原本一致的輸出變成不一致；只處理到千位，
+// 「半」、萬以上等寫法不處理（輸出若寫 1,5 或 0.5 會被提醒，屬於可接受的多提醒）。
+const CHINESE_DIGITS: Record<string, number> = {
+  零: 0,
+  〇: 0,
+  一: 1,
+  二: 2,
+  兩: 2,
+  两: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+  七: 7,
+  八: 8,
+  九: 9
+}
+const CHINESE_UNITS: Record<string, number> = { 十: 10, 百: 100, 千: 1000 }
+const CHINESE_SECTION_UNITS: Record<string, number> = {
+  萬: 10_000,
+  万: 10_000,
+  億: 100_000_000,
+  亿: 100_000_000
+}
+const CHINESE_NUMERAL_CHARS = "零〇一二兩两三四五六七八九十百千萬万億亿"
+// 把「點／点」「分之」「又」以及「萬／億」連在一起擷取，避免「零點五」被拆成 0 與 5、
+// 「四分之一」被拆成 4 與 1、「一萬」只抓到 1，否則模型漏看小數／分數寫成整數劑量時會被誤判為已在原文出現而放行。
+const CHINESE_NUMERAL_TOKEN_PATTERN = new RegExp(
+  `[${CHINESE_NUMERAL_CHARS}]+(?:(?:[點点]|分之|又)[${CHINESE_NUMERAL_CHARS}]+)*`,
+  "g"
+)
+// 「一顆半」「兩湯匙半」「一個半小時」裡的整數部分被後面的「半」加上了 0.5，必須先整段抽出並遮掉原字，
+// 否則「一顆半」會把 1 放進允許集合，讓「每次 1 顆」漏報。
+// 「個半」後面本來就會接名詞（一個半月、一個半小時）；其他量詞若「半」後面緊接另一個劑量量詞（如「一次半顆」），
+// 代表「半」屬於下一個詞組（一次 + 半顆），用負向預查保留給下面的獨立「半＋量詞」規則處理。
+const DOSE_UNIT_HEAD_CHARS = "顆粒錠片包袋匙湯茶滴瓶罐支管盒排格杯碗個"
+const CHINESE_UNIT_PLUS_HALF_PATTERN = new RegExp(
+  `([${CHINESE_NUMERAL_CHARS}]+)(?:個半|(?:湯匙|茶匙|小時|鐘頭|分鐘|禮拜|星期|毫克|公克|毫升|[${DOSE_UNIT_HEAD_CHARS}天日週周月年歲岁度點点克次倍])半(?![${DOSE_UNIT_HEAD_CHARS}]))`,
+  "g"
+)
+const CHINESE_DIRECT_HALF_PATTERN = new RegExp(`([${CHINESE_NUMERAL_CHARS}]+)半`, "g")
+const STANDALONE_HALF_UNIT_PATTERN = new RegExp(
+  `半(?:湯匙|茶匙|小時|鐘頭|分鐘|禮拜|星期|[${DOSE_UNIT_HEAD_CHARS}天日週周月年])`,
+  "g"
+)
+
+const parseChineseNumeral = (raw: string): number => {
+  const chars = [...raw]
+  // 沒有單位字的連續數字（常見於年份「二〇二六」）是逐位寫法，不是相加。
+  if (chars.length > 1 && chars.every((ch) => ch in CHINESE_DIGITS)) {
+    return Number(chars.map((ch) => CHINESE_DIGITS[ch]).join(""))
+  }
+  let total = 0
+  let section = 0
+  let current = 0
+  for (const ch of chars) {
+    const sectionUnit = CHINESE_SECTION_UNITS[ch]
+    if (sectionUnit !== undefined) {
+      const base = section + current
+      total += (base === 0 ? 1 : base) * sectionUnit
+      section = 0
+      current = 0
+      continue
+    }
+    const unit = CHINESE_UNITS[ch]
+    if (unit !== undefined) {
+      // 「十二」開頭沒有係數時代表 1×10。
+      section += (current === 0 ? 1 : current) * unit
+      current = 0
+    } else {
+      current = CHINESE_DIGITS[ch] ?? 0
+    }
+  }
+  return total + section + current
+}
+
+const parseSimpleChineseDecimalOrInt = (raw: string): number | null => {
+  if (raw.length === 0 || /分之|又/.test(raw)) return null
+  const parts = raw.split(/[點点]/)
+  if (parts.length === 1) return parseChineseNumeral(raw)
+  // 中文小數只接受單一小數點且小數部分全為逐位數字（如「零點五」→ 0.5、「一點二五」→ 1.25）；
+  // 若小數部分含單位字或有多個「點」，整段排除而不拆出子元件，寧可多提醒核對也絕不放行倍數級誤差。
+  if (parts.length !== 2) return null
+  const [intPart = "", fracPart = ""] = parts
+  const fracChars = [...fracPart]
+  if (intPart.length === 0 || fracChars.length === 0) return null
+  if (!fracChars.every((ch) => ch in CHINESE_DIGITS)) return null
+  const whole = parseChineseNumeral(intPart)
+  const fraction = fracChars.map((ch) => CHINESE_DIGITS[ch]).join("")
+  return Number(`${whole}.${fraction}`)
+}
+
+const parseChineseFraction = (raw: string): number | null => {
+  const parts = raw.split("分之")
+  if (parts.length !== 2) return null
+  const [denomRaw = "", numerRaw = ""] = parts
+  const denom = parseSimpleChineseDecimalOrInt(denomRaw)
+  const numer = parseSimpleChineseDecimalOrInt(numerRaw)
+  if (denom === null || numer === null || denom === 0) return null
+  return numer / denom
+}
+
+const parseChineseNumeralToken = (raw: string): number | null => {
+  if (raw.includes("又")) {
+    // 帶分數（如「一又二分之一」→ 1.5）：整數部分不能再含小數點或分數，不合法組合一律排除不拆出子元件。
+    const mixedParts = raw.split("又")
+    if (mixedParts.length !== 2) return null
+    const [wholeRaw = "", fractionRaw = ""] = mixedParts
+    if (wholeRaw.length === 0 || /[點点]|分之/.test(wholeRaw)) return null
+    const fraction = parseChineseFraction(fractionRaw)
+    if (fraction === null) return null
+    return parseChineseNumeral(wholeRaw) + fraction
+  }
+  if (raw.includes("分之")) return parseChineseFraction(raw)
+  return parseSimpleChineseDecimalOrInt(raw)
+}
+
+const extractChineseNumerals = (text: string): number[] => {
+  const values: number[] = []
+  let remaining = text
+
+  // 1. 先抽出「<整數><量詞>半」（如「一顆半」→ 1.5、「兩湯匙半」→ 2.5、「一個半小時」→ 1.5），避免整數被單獨拆出。
+  remaining = remaining.replace(CHINESE_UNIT_PLUS_HALF_PATTERN, (_full, numRaw: string) => {
+    const base = parseSimpleChineseDecimalOrInt(numRaw)
+    if (base !== null && Number.isInteger(base)) {
+      values.push(base + 0.5)
+    }
+    return " "
+  })
+
+  // 2. 處理直接相連的「一半」（0.5）或其他「<數字>半」（整段遮掉避免拆出 1）。
+  remaining = remaining.replace(CHINESE_DIRECT_HALF_PATTERN, (_full, numRaw: string) => {
+    if (numRaw === "一") {
+      values.push(0.5)
+    }
+    return " "
+  })
+
+  // 3. 獨立的「半顆」「半包」「半小時」代表 0.5。
+  remaining = remaining.replace(STANDALONE_HALF_UNIT_PATTERN, () => {
+    values.push(0.5)
+    return " "
+  })
+
+  // 4. 其餘整數、小數、分數與帶分數。
+  for (const token of remaining.match(CHINESE_NUMERAL_TOKEN_PATTERN) ?? []) {
+    const parsed = parseChineseNumeralToken(token)
+    if (parsed !== null && !Number.isNaN(parsed)) {
+      values.push(parsed)
+    }
+  }
+
+  return values
 }
 
 const MISMATCH_SUMMARY_TEXT =
@@ -98,17 +273,45 @@ const MISMATCH_CONFIRM_NOTE =
   "Angka pada ringkasan bahasa Mandarin tidak konsisten dengan teks asli; " +
   "teks asli digunakan sebagai acuan, harap konfirmasi ulang."
 
-const rebuildWithMismatchSummary = (sections: PhotoSections): string => {
+// 印尼文翻譯的數字對不上原文時，放在譯文最前面的警告；列出具體是哪些數字，看護才知道要核對哪裡。
+const buildTranslationWarning = (tokens: string[]): string =>
+  `⚠️ Angka berikut tidak ditemukan di teks asli: ${tokens.join(", ")}. ` +
+  "Jangan langsung mengikuti angka ini; harap tanyakan ke keluarga atau apoteker.\n" +
+  `⚠️ 印尼文翻譯中的數字在辨識原文裡找不到：${tokens.join("、")}，請家屬協助核對。`
+
+const TRANSLATION_MISMATCH_CONFIRM_NOTE =
+  "印尼文翻譯的數字與辨識原文不一致，請家屬協助確認。\n" +
+  "Angka pada terjemahan bahasa Indonesia tidak konsisten dengan teks asli; harap konfirmasi ulang."
+
+interface MismatchDetail {
+  summary: boolean
+  // 印尼文翻譯裡對不上的原始 token（去重、保留出現順序），空陣列代表譯文數字一致。
+  translationTokens: string[]
+}
+
+const rebuildWithMismatch = (sections: PhotoSections, mismatch: MismatchDetail): string => {
+  const notes: string[] = []
+  if (mismatch.summary) notes.push(MISMATCH_CONFIRM_NOTE)
+  if (mismatch.translationTokens.length > 0) notes.push(TRANSLATION_MISMATCH_CONFIRM_NOTE)
   // extractSections 已經擋掉空字串，這裡只需要判斷「無」（prompt 規定沒有疑慮時的固定寫法）。
   const confirmNote =
     sections.需要確認的地方 === "無"
-      ? MISMATCH_CONFIRM_NOTE
-      : `${sections.需要確認的地方}\n${MISMATCH_CONFIRM_NOTE}`
+      ? notes.join("\n")
+      : [sections.需要確認的地方, ...notes].join("\n")
+
+  // 為什麼印尼文譯文是「前面加警告」而不是像中文摘要那樣整段替換：家屬看得懂辨識原文，摘要沒了還能看原文；
+  // 看護通常看不懂中文原文，譯文整段拿掉就什麼都沒有了，而且民國年轉西元這類合理改寫也會觸發。
+  // 把對不上的數字點名放在最前面，看護在讀到劑量之前就會先看到「不要直接照這個數字」。
+  const translation =
+    mismatch.translationTokens.length > 0
+      ? `${buildTranslationWarning(mismatch.translationTokens)}\n${sections.印尼文翻譯}`
+      : sections.印尼文翻譯
+  const summary = mismatch.summary ? MISMATCH_SUMMARY_TEXT : sections.中文摘要
 
   return (
     `${RAW_HEADER}\n${sections.辨識原文}\n\n` +
-    `${ID_HEADER}\n${sections.印尼文翻譯}\n\n` +
-    `${SUMMARY_HEADER}\n${MISMATCH_SUMMARY_TEXT}\n\n` +
+    `${ID_HEADER}\n${translation}\n\n` +
+    `${SUMMARY_HEADER}\n${summary}\n\n` +
     `${CONFIRM_HEADER}\n${confirmNote}`
   )
 }
@@ -121,16 +324,34 @@ export const applyPhotoGuard = (rawText: string, fallbackMessage: string): Photo
     return { text: fallbackMessage, chargeable: false, failureType: "missing_section" }
   }
 
-  const rawNumbers = new Set(extractNumbers(sections.辨識原文))
-  const summaryNumbers = extractNumbers(sections.中文摘要)
-  const hasMismatch = summaryNumbers.some((n) => !rawNumbers.has(n))
+  const rawNumbers = new Set([
+    ...extractNumbers(sections.辨識原文),
+    ...extractChineseNumerals(sections.辨識原文)
+  ])
+  const summaryMismatch = extractNumbers(sections.中文摘要).some((n) => !rawNumbers.has(n))
+  // 印尼文翻譯是看護真正照著做的那一段，舊版只檢查中文摘要，譯文把 500mg 寫成 50mg 完全沒人發現。
+  // 只檢查「譯文 ⊆ 原文」，不檢查「原文 ⊆ 譯文」：日期、電話、批號在譯文裡本來就常被改寫或省略，
+  // 檢查漏寫會讓幾乎每張藥袋都誤報；「多出一個原文沒有的數字」才是劑量寫錯的典型形狀。
+  const translationTokens = [
+    ...new Set(
+      extractNumberTokens(sections.印尼文翻譯)
+        .filter(({ value }) => !rawNumbers.has(value))
+        .map(({ token }) => token)
+    )
+  ]
 
-  if (!hasMismatch) return { text: rawText, chargeable: true }
+  const mismatchedSections: PhotoNumberMismatchSection[] = []
+  if (summaryMismatch) mismatchedSections.push("summary")
+  if (translationTokens.length > 0) mismatchedSections.push("translation")
 
-  safeLog({ type: "photo_guard_failed", detail: "number_mismatch" })
+  if (mismatchedSections.length === 0) return { text: rawText, chargeable: true }
+
+  // log 只記是哪一段對不上，不記數字本身：劑量屬於照護內容，不進 log。
+  safeLog({ type: "photo_guard_failed", detail: `number_mismatch:${mismatchedSections.join(",")}` })
   return {
-    text: rebuildWithMismatchSummary(sections),
+    text: rebuildWithMismatch(sections, { summary: summaryMismatch, translationTokens }),
     chargeable: true,
-    failureType: "number_mismatch"
+    failureType: "number_mismatch",
+    mismatchedSections
   }
 }

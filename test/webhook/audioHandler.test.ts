@@ -608,4 +608,95 @@ describe("POST /webhook 語音訊息", () => {
     const pushBody = JSON.parse((pushCallArgs![1] as RequestInit).body as string)
     expect(pushBody.messages[0].text).toContain("語音訊息處理失敗")
   })
+
+  it("passes through numeric-only transcripts (such as 500 or 2 x 1) without calling translation or charging quota", async () => {
+    for (const numericTranscript of ["500", "2 x 1"]) {
+      const fetchSpy = mockAudioTwoStepFlow(numericTranscript, "SHOULD_NOT_TRANSLATE")
+      vi.stubGlobal("fetch", fetchSpy)
+      const { ctx, waitForBackgroundTasks } = createExecutionContext()
+      const { db, prepareCalls } = createMockD1()
+
+      const rawBody = JSON.stringify({
+        destination: "x",
+        events: [
+          {
+            type: "message",
+            replyToken: "reply-token-numeric",
+            source: { type: "user", userId: "U1" },
+            message: { type: "audio", id: "audio-msg-numeric" }
+          }
+        ]
+      })
+      const signature = await signBody(rawBody)
+
+      const response = await app.request(
+        "/webhook",
+        {
+          method: "POST",
+          headers: { "x-line-signature": signature, "Content-Type": "application/json" },
+          body: rawBody
+        },
+        { ...TEST_ENV, DB: db },
+        ctx
+      )
+
+      expect(response.status).toBe(200)
+      await waitForBackgroundTasks()
+
+      const geminiCalls = fetchSpy.mock.calls.filter((call) =>
+        (call[0] as string).includes("generativelanguage.googleapis.com")
+      )
+      // 只打一次逐字稿呼叫，不應再打第二次文字翻譯
+      expect(geminiCalls).toHaveLength(1)
+
+      const lineCallArgs = fetchSpy.mock.calls.find((call) =>
+        (call[0] as string).includes("message/reply")
+      )
+      const lineBody = JSON.parse((lineCallArgs![1] as RequestInit).body as string)
+      expect(lineBody.messages[0].text).toContain("語音內容只有數字")
+      expect(lineBody.messages[0].text).toContain(numericTranscript)
+      expect(prepareCalls.some((sql) => sql.includes("usage_events"))).toBe(false)
+
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("still treats timestamp loops like 00:01 00:01 as unrecognizable audio", async () => {
+    const fetchSpy = mockAudioTwoStepFlow("00:01 00:01", "SHOULD_NOT_TRANSLATE")
+    vi.stubGlobal("fetch", fetchSpy)
+    const { ctx, waitForBackgroundTasks } = createExecutionContext()
+
+    const rawBody = JSON.stringify({
+      destination: "x",
+      events: [
+        {
+          type: "message",
+          replyToken: "reply-token-loop",
+          source: { type: "user", userId: "U1" },
+          message: { type: "audio", id: "audio-msg-loop" }
+        }
+      ]
+    })
+    const signature = await signBody(rawBody)
+
+    const response = await app.request(
+      "/webhook",
+      {
+        method: "POST",
+        headers: { "x-line-signature": signature, "Content-Type": "application/json" },
+        body: rawBody
+      },
+      TEST_ENV,
+      ctx
+    )
+
+    expect(response.status).toBe(200)
+    await waitForBackgroundTasks()
+
+    const lineCallArgs = fetchSpy.mock.calls.find((call) =>
+      (call[0] as string).includes("message/reply")
+    )
+    const lineBody = JSON.parse((lineCallArgs![1] as RequestInit).body as string)
+    expect(lineBody.messages[0].text).toContain("無法辨識這段語音內容")
+  })
 })

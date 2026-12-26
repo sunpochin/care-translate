@@ -6,7 +6,7 @@ import type { Env } from "../config/env"
 import type { ParsedAudioEvent } from "../line/types"
 import { replyMessage } from "../line/replyClient"
 import { fetchAudioContent } from "../line/contentClient"
-import { detectLanguageMode } from "../translate/languageDetect"
+import { detectLanguageMode, isNumericOnlyContent } from "../translate/languageDetect"
 import { runAudioTranscription, runTextTranslation } from "../translate/providerRouter"
 import { formatReply } from "../translate/formatter"
 import { formatAudioReply } from "../translate/audioReply"
@@ -18,6 +18,7 @@ import { checkQuota, rememberOwnerGroup, quotaRejectionMessage } from "../auth/q
 import { estimateUnits, meterUsage } from "../billing/metering"
 import { replyTextWithAlert } from "./replyWithAlert"
 import {
+  AUDIO_NUMERIC_ONLY_PREFIX,
   AUDIO_TOO_LONG_MESSAGE,
   AUDIO_UNAVAILABLE_MESSAGE,
   AUDIO_UNRECOGNIZABLE_MESSAGE,
@@ -62,6 +63,21 @@ export const processAudioEvent = async (event: ParsedAudioEvent, env: Env): Prom
       { mimeType: audio.mimeType, base64Data: audio.base64Data },
       env
     )
+
+    // 只有數字的逐字稿要排在語言判斷之前：「500」會被判成 unknown 而被丟掉，「2 x 1」又會因為 x 被判成印尼文
+    // 送去模型翻譯；兩者都不安全。這裡直接原樣回覆、不呼叫第二次模型。
+    // 刻意不扣量：以前這類語音完全不扣，這次只是不再默默丟掉內容，不想順便改變計費行為（是否該扣列為 follow-up）。
+    if (transcription.ok && transcription.text && isNumericOnlyContent(transcription.text)) {
+      const transcriptText = transcription.text.trim()
+      const numericReply = formatReply(`${AUDIO_NUMERIC_ONLY_PREFIX}\n${transcriptText}`)
+      await replyTextWithAlert(
+        event.replyToken,
+        appendUrgentWarningIfNeeded(transcriptText, numericReply, env.EMERGENCY_CONTACT),
+        env,
+        "回覆使用者失敗（語音數字內容）"
+      )
+      return
+    }
 
     const mode = detectLanguageMode(transcription.text ?? "")
     if (!transcription.ok || mode === "unknown") {

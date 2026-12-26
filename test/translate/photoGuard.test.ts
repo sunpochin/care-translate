@@ -145,4 +145,174 @@ describe("photoGuard（Issue #72）", () => {
     expect(result.chargeable).toBe(false)
     expect(result.failureType).toBe("missing_section")
   })
+
+  it("印尼文翻譯出現原文沒有的數字時，應在譯文前加雙語警告並列出該數字", () => {
+    const text = buildText("每次 500mg", "50mg sekali minum", "藥量 500mg", "無")
+
+    const result = applyPhotoGuard(text, FALLBACK)
+
+    expect(result.chargeable).toBe(true)
+    expect(result.failureType).toBe("number_mismatch")
+    expect(result.mismatchedSections).toEqual(["translation"])
+    expect(result.text).toContain(
+      "印尼文翻譯：\n⚠️ Angka berikut tidak ditemukan di teks asli: 50."
+    )
+    expect(result.text).toContain("50mg sekali minum")
+    expect(result.text).toContain("中文摘要：\n藥量 500mg")
+    expect(result.text).toContain("印尼文翻譯的數字與辨識原文不一致，請家屬協助確認。")
+  })
+
+  it("中文摘要與印尼文翻譯同時數字不一致時，應同時標記兩段並各自保護", () => {
+    const text = buildText("每次 500mg", "50mg", "藥量 250mg", "無")
+
+    const result = applyPhotoGuard(text, FALLBACK)
+
+    expect(result.chargeable).toBe(true)
+    expect(result.failureType).toBe("number_mismatch")
+    expect(result.mismatchedSections).toEqual(["summary", "translation"])
+    expect(result.text).toContain("⚠️ Angka berikut tidak ditemukan di teks asli: 50.")
+    expect(result.text).toContain("摘要中的數字與辨識原文不一致")
+    expect(result.text).not.toContain("藥量 250mg")
+  })
+
+  it("原文用中文數字（每日三次、一次一顆）而印尼文譯文用阿拉伯數字時，應比對通過", () => {
+    const text = buildText(
+      "每日三次，一次一顆",
+      "3 kali sehari, 1 tablet sekali minum",
+      "每日三次、每次一顆",
+      "無"
+    )
+
+    const result = applyPhotoGuard(text, FALLBACK)
+
+    expect(result.text).toBe(text)
+    expect(result.chargeable).toBe(true)
+    expect(result.failureType).toBeUndefined()
+  })
+
+  it("0.125 或 0,125 應解析為小數 0.125，不得被吃成整數 125", () => {
+    const mismatchDot = applyPhotoGuard(
+      buildText("每次 0.125mg", "0.125mg", "藥量 125mg", "無"),
+      FALLBACK
+    )
+    expect(mismatchDot.failureType).toBe("number_mismatch")
+    expect(mismatchDot.mismatchedSections).toEqual(["summary"])
+
+    const mismatchComma = applyPhotoGuard(
+      buildText("每次 0,125mg", "125mg", "藥量 0,125mg", "無"),
+      FALLBACK
+    )
+    expect(mismatchComma.failureType).toBe("number_mismatch")
+    expect(mismatchComma.mismatchedSections).toEqual(["translation"])
+
+    const crossMatch = applyPhotoGuard(
+      buildText("每次 0.125mg", "0,125mg", "藥量 0.125mg", "無"),
+      FALLBACK
+    )
+    expect(crossMatch.failureType).toBeUndefined()
+
+    // 整數部分超過 3 位的 1234.567 不得當成千分位吃成 1234567
+    const nonThousand = applyPhotoGuard(
+      buildText("編號 1234.567", "1234.567", "編號 1234567", "無"),
+      FALLBACK
+    )
+    expect(nonThousand.failureType).toBe("number_mismatch")
+
+    // 寫法一致的千分位 1.000 維持比對通過
+    const sameThousand = applyPhotoGuard(
+      buildText("總量 1.000", "1.000", "總量 1.000", "無"),
+      FALLBACK
+    )
+    expect(sameThousand.failureType).toBeUndefined()
+  })
+
+  it("中文小數（如零點五毫克、一點二五毫克）應完整解析為小數，不得拆成整數放行十倍劑量錯誤", () => {
+    const tenfoldError = applyPhotoGuard(
+      buildText("每次零點五毫克", "5 mg sekali minum", "每次 5 毫克", "無"),
+      FALLBACK
+    )
+    expect(tenfoldError.failureType).toBe("number_mismatch")
+    expect(tenfoldError.mismatchedSections).toEqual(["summary", "translation"])
+
+    const validHalfMg = applyPhotoGuard(
+      buildText("每次零點五毫克", "0,5 mg sekali minum", "每次 0.5 毫克", "無"),
+      FALLBACK
+    )
+    expect(validHalfMg.failureType).toBeUndefined()
+
+    const validMultiDigit = applyPhotoGuard(
+      buildText("每次一點二五毫克", "1,25 mg sekali minum", "每次 1.25 毫克", "無"),
+      FALLBACK
+    )
+    expect(validMultiDigit.failureType).toBeUndefined()
+
+    const unsupportedExpression = applyPhotoGuard(
+      buildText("編號一點二點三", "2 mg", "藥量 2 mg", "無"),
+      FALLBACK
+    )
+    expect(unsupportedExpression.failureType).toBe("number_mismatch")
+    expect(unsupportedExpression.mismatchedSections).toEqual(["summary", "translation"])
+  })
+
+  it("中文分數、帶分數與萬位數（如四分之一顆、一又二分之一顆、一萬單位）應完整解析，不得拆出子數字放行倍數錯誤", () => {
+    const fourfoldError = applyPhotoGuard(
+      buildText("每次四分之一顆", "1 tablet sekali minum", "每次 1 顆", "無"),
+      FALLBACK
+    )
+    expect(fourfoldError.failureType).toBe("number_mismatch")
+    expect(fourfoldError.mismatchedSections).toEqual(["summary", "translation"])
+
+    const validQuarter = applyPhotoGuard(
+      buildText("每次四分之一顆", "0,25 tablet sekali minum", "每次 0.25 顆", "無"),
+      FALLBACK
+    )
+    expect(validQuarter.failureType).toBeUndefined()
+
+    const validMixed = applyPhotoGuard(
+      buildText("每次一又二分之一顆", "1,5 tablet sekali minum", "每次 1.5 顆", "無"),
+      FALLBACK
+    )
+    expect(validMixed.failureType).toBeUndefined()
+
+    const mixedComponentLeak = applyPhotoGuard(
+      buildText("每次一又二分之一顆", "2 tablet sekali minum", "每次 1 顆", "無"),
+      FALLBACK
+    )
+    expect(mixedComponentLeak.failureType).toBe("number_mismatch")
+    expect(mixedComponentLeak.mismatchedSections).toEqual(["summary", "translation"])
+
+    const tenThousandMismatch = applyPhotoGuard(
+      buildText("每日一萬單位", "1 unit sehari", "每日 1 單位", "無"),
+      FALLBACK
+    )
+    expect(tenThousandMismatch.failureType).toBe("number_mismatch")
+  })
+
+  it("中文帶半表達式（如一顆半、兩湯匙半、半顆、一次半顆）應解析為含 0.5 的完整數值，不得漏出整數 1 放行劑量錯誤", () => {
+    const halfTabletLeak = applyPhotoGuard(
+      buildText("每次一顆半", "1 tablet sekali minum", "每次 1 顆", "無"),
+      FALLBACK
+    )
+    expect(halfTabletLeak.failureType).toBe("number_mismatch")
+    expect(halfTabletLeak.mismatchedSections).toEqual(["summary", "translation"])
+
+    const validOneAndHalf = applyPhotoGuard(
+      buildText("每次一顆半", "1,5 tablet sekali minum", "每次 1.5 顆", "無"),
+      FALLBACK
+    )
+    expect(validOneAndHalf.failureType).toBeUndefined()
+
+    const onceHalfTablet = applyPhotoGuard(
+      buildText("一次半顆", "0,5 tablet sekali minum", "每次 0.5 顆", "無"),
+      FALLBACK
+    )
+    expect(onceHalfTablet.failureType).toBeUndefined()
+
+    const eatHalfLeak = applyPhotoGuard(
+      buildText("每次吃一半", "1 tablet", "每次 1 顆", "無"),
+      FALLBACK
+    )
+    expect(eatHalfLeak.failureType).toBe("number_mismatch")
+    expect(eatHalfLeak.mismatchedSections).toEqual(["summary", "translation"])
+  })
 })
