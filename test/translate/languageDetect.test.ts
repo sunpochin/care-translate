@@ -26,6 +26,10 @@ describe("detectLanguageMode", () => {
     expect(detectLanguageMode("請看 https://hospital.example/appointment")).toBe("zh")
     expect(detectLanguageMode("請看https://hospital.example/appointment")).toBe("zh")
     expect(detectLanguageMode("請看 www.hospital.example/appointment")).toBe("zh")
+    expect(detectLanguageMode("OK，https://hospital.example/appointment，明天帶阿嬤回診")).toBe(
+      "zh"
+    )
+    expect(detectLanguageMode("https://hospital.example/appointment，明天帶阿嬤回診")).toBe("zh")
     expect(detectLanguageMode("Tolong lihat https://hospital.example/appointment")).toBe("id")
     expect(detectLanguageMode("https://hospital.example/appointment")).toBe("unknown")
   })

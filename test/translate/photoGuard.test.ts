@@ -253,4 +253,38 @@ describe("photoGuard（Issue #72）", () => {
     expect(unsupportedExpression.failureType).toBe("number_mismatch")
     expect(unsupportedExpression.mismatchedSections).toEqual(["summary", "translation"])
   })
+
+  it("中文分數、帶分數與萬位數（如四分之一顆、一又二分之一顆、一萬單位）應完整解析，不得拆出子數字放行倍數錯誤", () => {
+    const fourfoldError = applyPhotoGuard(
+      buildText("每次四分之一顆", "1 tablet sekali minum", "每次 1 顆", "無"),
+      FALLBACK
+    )
+    expect(fourfoldError.failureType).toBe("number_mismatch")
+    expect(fourfoldError.mismatchedSections).toEqual(["summary", "translation"])
+
+    const validQuarter = applyPhotoGuard(
+      buildText("每次四分之一顆", "0,25 tablet sekali minum", "每次 0.25 顆", "無"),
+      FALLBACK
+    )
+    expect(validQuarter.failureType).toBeUndefined()
+
+    const validMixed = applyPhotoGuard(
+      buildText("每次一又二分之一顆", "1,5 tablet sekali minum", "每次 1.5 顆", "無"),
+      FALLBACK
+    )
+    expect(validMixed.failureType).toBeUndefined()
+
+    const mixedComponentLeak = applyPhotoGuard(
+      buildText("每次一又二分之一顆", "2 tablet sekali minum", "每次 1 顆", "無"),
+      FALLBACK
+    )
+    expect(mixedComponentLeak.failureType).toBe("number_mismatch")
+    expect(mixedComponentLeak.mismatchedSections).toEqual(["summary", "translation"])
+
+    const tenThousandMismatch = applyPhotoGuard(
+      buildText("每日一萬單位", "1 unit sehari", "每日 1 單位", "無"),
+      FALLBACK
+    )
+    expect(tenThousandMismatch.failureType).toBe("number_mismatch")
+  })
 })

@@ -126,37 +126,56 @@ const CHINESE_DIGITS: Record<string, number> = {
   九: 9
 }
 const CHINESE_UNITS: Record<string, number> = { 十: 10, 百: 100, 千: 1000 }
-// 把「點／点」連在一起擷取，避免「每次零點五毫克」被拆成 0 與 5 兩個獨立整數，
-// 否則模型漏看小數點寫成「每次 5 毫克」／「5 mg」（十倍劑量錯誤）時會誤判為已在原文出現而靜默放行。
-const CHINESE_NUMERAL_TOKEN_PATTERN =
-  /[零〇一二兩两三四五六七八九十百千]+(?:[點点][零〇一二兩两三四五六七八九十百千]+)*/g
+const CHINESE_SECTION_UNITS: Record<string, number> = {
+  萬: 10_000,
+  万: 10_000,
+  億: 100_000_000,
+  亿: 100_000_000
+}
+const CHINESE_NUMERAL_CHARS = "零〇一二兩两三四五六七八九十百千萬万億亿"
+// 把「點／点」「分之」「又」以及「萬／億」連在一起擷取，避免「零點五」被拆成 0 與 5、
+// 「四分之一」被拆成 4 與 1、「一萬」只抓到 1，否則模型漏看小數／分數寫成整數劑量時會被誤判為已在原文出現而放行。
+const CHINESE_NUMERAL_TOKEN_PATTERN = new RegExp(
+  `[${CHINESE_NUMERAL_CHARS}]+(?:(?:[點点]|分之|又)[${CHINESE_NUMERAL_CHARS}]+)*`,
+  "g"
+)
 
 const parseChineseNumeral = (raw: string): number => {
   const chars = [...raw]
-  // 沒有十百千的連續數字（常見於年份「二〇二六」）是逐位寫法，不是相加。
+  // 沒有單位字的連續數字（常見於年份「二〇二六」）是逐位寫法，不是相加。
   if (chars.length > 1 && chars.every((ch) => ch in CHINESE_DIGITS)) {
     return Number(chars.map((ch) => CHINESE_DIGITS[ch]).join(""))
   }
   let total = 0
+  let section = 0
   let current = 0
   for (const ch of chars) {
+    const sectionUnit = CHINESE_SECTION_UNITS[ch]
+    if (sectionUnit !== undefined) {
+      const base = section + current
+      total += (base === 0 ? 1 : base) * sectionUnit
+      section = 0
+      current = 0
+      continue
+    }
     const unit = CHINESE_UNITS[ch]
     if (unit !== undefined) {
       // 「十二」開頭沒有係數時代表 1×10。
-      total += (current === 0 ? 1 : current) * unit
+      section += (current === 0 ? 1 : current) * unit
       current = 0
     } else {
       current = CHINESE_DIGITS[ch] ?? 0
     }
   }
-  return total + current
+  return total + section + current
 }
 
-const parseChineseNumeralToken = (raw: string): number | null => {
+const parseSimpleChineseDecimalOrInt = (raw: string): number | null => {
+  if (raw.length === 0 || /分之|又/.test(raw)) return null
   const parts = raw.split(/[點点]/)
   if (parts.length === 1) return parseChineseNumeral(raw)
   // 中文小數只接受單一小數點且小數部分全為逐位數字（如「零點五」→ 0.5、「一點二五」→ 1.25）；
-  // 若小數部分含「十百千」或有多個「點」，整段排除而不拆出子元件，寧可多提醒核對也絕不放行十倍誤差。
+  // 若小數部分含單位字或有多個「點」，整段排除而不拆出子元件，寧可多提醒核對也絕不放行倍數級誤差。
   if (parts.length !== 2) return null
   const [intPart = "", fracPart = ""] = parts
   const fracChars = [...fracPart]
@@ -165,6 +184,31 @@ const parseChineseNumeralToken = (raw: string): number | null => {
   const whole = parseChineseNumeral(intPart)
   const fraction = fracChars.map((ch) => CHINESE_DIGITS[ch]).join("")
   return Number(`${whole}.${fraction}`)
+}
+
+const parseChineseFraction = (raw: string): number | null => {
+  const parts = raw.split("分之")
+  if (parts.length !== 2) return null
+  const [denomRaw = "", numerRaw = ""] = parts
+  const denom = parseSimpleChineseDecimalOrInt(denomRaw)
+  const numer = parseSimpleChineseDecimalOrInt(numerRaw)
+  if (denom === null || numer === null || denom === 0) return null
+  return numer / denom
+}
+
+const parseChineseNumeralToken = (raw: string): number | null => {
+  if (raw.includes("又")) {
+    // 帶分數（如「一又二分之一」→ 1.5）：整數部分不能再含小數點或分數，不合法組合一律排除不拆出子元件。
+    const mixedParts = raw.split("又")
+    if (mixedParts.length !== 2) return null
+    const [wholeRaw = "", fractionRaw = ""] = mixedParts
+    if (wholeRaw.length === 0 || /[點点]|分之/.test(wholeRaw)) return null
+    const fraction = parseChineseFraction(fractionRaw)
+    if (fraction === null) return null
+    return parseChineseNumeral(wholeRaw) + fraction
+  }
+  if (raw.includes("分之")) return parseChineseFraction(raw)
+  return parseSimpleChineseDecimalOrInt(raw)
 }
 
 const extractChineseNumerals = (text: string): number[] =>

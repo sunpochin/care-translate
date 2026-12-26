@@ -9,8 +9,10 @@ export type LanguageMode = "zh" | "id" | "unknown"
 const CJK_PATTERN = /[一-鿿㐀-䶿]/g
 const LATIN_WORD_PATTERN = /[a-zA-Z]+/g
 // 網址本身不是印尼文語料，例如「請看 https://hospital.example/appointment」一個連結就會貢獻 4 個拉丁單字、
-// 壓過短中文句子而把翻譯方向反轉成「印翻中」。只在偵測時以空白取代網址（避免前後單字黏在一起），送去翻譯的原文仍完整保留網址。
-const URL_PATTERN = /(?:https?:\/\/|(?<![a-zA-Z0-9])www\.)\S+/gi
+// 壓過短中文句子而把翻譯方向反轉成「印翻中」。只吃 RFC 3986 的 ASCII URI 字元（不吃全形標點與中文字），
+// 避免「OK，https://hospital.example/appointment，明天帶阿嬤回診」這種沒有空白分隔的寫法把後面的中文也整段吞掉。
+const URL_PATTERN =
+  /(?:https?:\/\/|(?<![a-zA-Z0-9])www\.)[a-zA-Z0-9.-]+(?::\d+)?(?:[/?#][a-zA-Z0-9\-._~:/?#[\]@!$&'()*+,;=%]*)?/gi
 
 export const detectLanguageMode = (text: string): LanguageMode => {
   const trimmed = text.replace(URL_PATTERN, " ").trim()
