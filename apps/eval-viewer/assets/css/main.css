@@ -1,0 +1,30 @@
+/* 檔案用途：面板全域基礎樣式、鍵盤無障礙焦點環與字體排印微調。 */
+/* 所在層：apps/eval-viewer/assets/css，由 nuxt.config.ts 全域載入。 */
+/* 主要關聯：搭配 Tailwind CSS 提供高對比醫療照護閱讀體驗與清晰的鍵盤導覽焦點。 */
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    font-family:
+      "PingFang TC",
+      "Noto Sans TC",
+      -apple-system,
+      BlinkMacSystemFont,
+      "Segoe UI",
+      Roboto,
+      sans-serif;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-slate-50 text-slate-900 antialiased;
+  }
+
+  /* 確保鍵盤操作時所有互動元素皆具備高對比可見焦點，不依賴滑鼠 hover */
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-teal-700;
+  }
+}
