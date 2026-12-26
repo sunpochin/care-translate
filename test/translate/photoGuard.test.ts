@@ -225,4 +225,32 @@ describe("photoGuard（Issue #72）", () => {
     )
     expect(sameThousand.failureType).toBeUndefined()
   })
+
+  it("中文小數（如零點五毫克、一點二五毫克）應完整解析為小數，不得拆成整數放行十倍劑量錯誤", () => {
+    const tenfoldError = applyPhotoGuard(
+      buildText("每次零點五毫克", "5 mg sekali minum", "每次 5 毫克", "無"),
+      FALLBACK
+    )
+    expect(tenfoldError.failureType).toBe("number_mismatch")
+    expect(tenfoldError.mismatchedSections).toEqual(["summary", "translation"])
+
+    const validHalfMg = applyPhotoGuard(
+      buildText("每次零點五毫克", "0,5 mg sekali minum", "每次 0.5 毫克", "無"),
+      FALLBACK
+    )
+    expect(validHalfMg.failureType).toBeUndefined()
+
+    const validMultiDigit = applyPhotoGuard(
+      buildText("每次一點二五毫克", "1,25 mg sekali minum", "每次 1.25 毫克", "無"),
+      FALLBACK
+    )
+    expect(validMultiDigit.failureType).toBeUndefined()
+
+    const unsupportedExpression = applyPhotoGuard(
+      buildText("編號一點二點三", "2 mg", "藥量 2 mg", "無"),
+      FALLBACK
+    )
+    expect(unsupportedExpression.failureType).toBe("number_mismatch")
+    expect(unsupportedExpression.mismatchedSections).toEqual(["summary", "translation"])
+  })
 })

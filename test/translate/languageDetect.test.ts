@@ -22,6 +22,14 @@ describe("detectLanguageMode", () => {
     expect(detectLanguageMode("阿嬤sudah makan")).toBe("zh")
   })
 
+  it("ignores URLs when counting Latin words so Chinese messages with links stay zh", () => {
+    expect(detectLanguageMode("請看 https://hospital.example/appointment")).toBe("zh")
+    expect(detectLanguageMode("請看https://hospital.example/appointment")).toBe("zh")
+    expect(detectLanguageMode("請看 www.hospital.example/appointment")).toBe("zh")
+    expect(detectLanguageMode("Tolong lihat https://hospital.example/appointment")).toBe("id")
+    expect(detectLanguageMode("https://hospital.example/appointment")).toBe("unknown")
+  })
+
   it("returns unknown for empty input", () => {
     expect(detectLanguageMode("   ")).toBe("unknown")
   })

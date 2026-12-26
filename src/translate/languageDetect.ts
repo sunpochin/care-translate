@@ -8,9 +8,12 @@ export type LanguageMode = "zh" | "id" | "unknown"
 
 const CJK_PATTERN = /[一-鿿㐀-䶿]/g
 const LATIN_WORD_PATTERN = /[a-zA-Z]+/g
+// 網址本身不是印尼文語料，例如「請看 https://hospital.example/appointment」一個連結就會貢獻 4 個拉丁單字、
+// 壓過短中文句子而把翻譯方向反轉成「印翻中」。只在偵測時以空白取代網址（避免前後單字黏在一起），送去翻譯的原文仍完整保留網址。
+const URL_PATTERN = /(?:https?:\/\/|(?<![a-zA-Z0-9])www\.)\S+/gi
 
 export const detectLanguageMode = (text: string): LanguageMode => {
-  const trimmed = text.trim()
+  const trimmed = text.replace(URL_PATTERN, " ").trim()
   if (trimmed.length === 0) return "unknown"
 
   const cjkCount = trimmed.match(CJK_PATTERN)?.length ?? 0

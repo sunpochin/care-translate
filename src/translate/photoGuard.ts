@@ -126,7 +126,10 @@ const CHINESE_DIGITS: Record<string, number> = {
   九: 9
 }
 const CHINESE_UNITS: Record<string, number> = { 十: 10, 百: 100, 千: 1000 }
-const CHINESE_NUMERAL_PATTERN = /[零〇一二兩两三四五六七八九十百千]+/g
+// 把「點／点」連在一起擷取，避免「每次零點五毫克」被拆成 0 與 5 兩個獨立整數，
+// 否則模型漏看小數點寫成「每次 5 毫克」／「5 mg」（十倍劑量錯誤）時會誤判為已在原文出現而靜默放行。
+const CHINESE_NUMERAL_TOKEN_PATTERN =
+  /[零〇一二兩两三四五六七八九十百千]+(?:[點点][零〇一二兩两三四五六七八九十百千]+)*/g
 
 const parseChineseNumeral = (raw: string): number => {
   const chars = [...raw]
@@ -149,8 +152,25 @@ const parseChineseNumeral = (raw: string): number => {
   return total + current
 }
 
+const parseChineseNumeralToken = (raw: string): number | null => {
+  const parts = raw.split(/[點点]/)
+  if (parts.length === 1) return parseChineseNumeral(raw)
+  // 中文小數只接受單一小數點且小數部分全為逐位數字（如「零點五」→ 0.5、「一點二五」→ 1.25）；
+  // 若小數部分含「十百千」或有多個「點」，整段排除而不拆出子元件，寧可多提醒核對也絕不放行十倍誤差。
+  if (parts.length !== 2) return null
+  const [intPart = "", fracPart = ""] = parts
+  const fracChars = [...fracPart]
+  if (intPart.length === 0 || fracChars.length === 0) return null
+  if (!fracChars.every((ch) => ch in CHINESE_DIGITS)) return null
+  const whole = parseChineseNumeral(intPart)
+  const fraction = fracChars.map((ch) => CHINESE_DIGITS[ch]).join("")
+  return Number(`${whole}.${fraction}`)
+}
+
 const extractChineseNumerals = (text: string): number[] =>
-  (text.match(CHINESE_NUMERAL_PATTERN) ?? []).map(parseChineseNumeral)
+  (text.match(CHINESE_NUMERAL_TOKEN_PATTERN) ?? [])
+    .map(parseChineseNumeralToken)
+    .filter((value): value is number => value !== null && !Number.isNaN(value))
 
 const MISMATCH_SUMMARY_TEXT =
   "摘要中的數字與辨識原文不一致，請以辨識原文為準並向藥師確認。\n" +
