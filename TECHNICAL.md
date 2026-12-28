@@ -98,6 +98,33 @@ Photo receipt replies use a minimal visible `。` text message with a Quick Repl
 - **為什麼要節流**：缺表時每一則訊息都會失敗，不節流會用 Push API 把 LINE 官方帳號的月訊息額度燒光，之後金流對帳告警反而發不出去。金流告警每一筆都要人工處理，故意不走節流。
 - **不做的（後續）**：部署前自動檢查 schema 版本的 gate；不依賴 LINE 的備援告警通道。
 
+## 告警節流全面化與非 LINE 備援通道（2026-12 告警可靠性盤點）
+
+上一節只把額度層的兩個 `catch` 改成節流告警，但其他「每則訊息都可能觸發」的告警仍直接呼叫 `sendAlert`，一次上游故障同樣會洗版並燒光 LINE 月推播額度；而且告警與機器人共用同一把 LINE channel token，token 失效或額度用完時告警會跟著一起失效——正好是最需要通知的時刻。
+
+- **改走 `sendThrottledAlert` 的呼叫端與節流鍵**（鍵只用固定類別，不帶使用者內容或 ID，確保集合有限）：
+  - 三條 webhook handler 的 `catch`：`webhook-failed:text|photo|audio`。
+  - `src/webhook/replyWithAlert.ts` 的回覆失敗：`reply-failed:<alertReason>`；`alertReason` 都是程式內固定字串，不同功能各自至少通知一次。
+  - `src/translate/providerRouter.ts` 的 chain 用盡：`translation-chain-exhausted:<step>`；分 step 是因為文字與語音逐字稿可能是不同 provider 壞掉。
+- **刻意維持直接 `sendAlert` 的呼叫端**：`src/routes/payment.ts`（每一筆金流異常都要人工對帳，節流會吞掉第二筆）與 `src/ops/canary.ts`（已有自己的 KV 去重與恢復通知，再疊一層節流會擋掉「已恢復」）。
+- **備援通道 `ALERT_WEBHOOK_URL`（選填 secret）**：`sendAlert` 先推 LINE，LINE 未設定或推播失敗時才 POST `{ "text", "content" }` 到該 URL（Slack 相容讀 `text`、Discord 讀 `content`，未知欄位兩邊都忽略）。只接受 `https://`、3 秒逾時（`AbortController`，可被測試假計時器控制）、log 只記狀態碼，URL 本身是寫入權杖所以絕不寫入 log。回傳值是「任一通道送達」，因此節流鍵與金絲雀去重在 LINE 掛掉但備援送達時也會正確記為已通知。設定方式：`npx wrangler secret put ALERT_WEBHOOK_URL`（不可放進 wrangler `vars`）。
+- **Rejected alternatives**：
+  - *每則告警 LINE 與 webhook 雙發*：平常同一事件會在兩處各響一次，造成疲勞；改成 fallback，LINE 沒設定時 webhook 自然成為唯一通道。
+  - *新增 `ALERT_WEBHOOK_KIND` 區分 Slack／Discord 格式*：多一個容易設錯的變數；同時帶 `text` 與 `content` 就能涵蓋兩者。
+  - *把付款告警也節流*：違反「每筆都要人工處理」的前提。
+  - *所有回覆失敗共用一個節流鍵*：根因相同時確實比較安靜，但會讓「只有某個卡片壞掉」的情況被其他類別吞掉；維持有限的分鍵。
+
+### 金絲雀何時、如何重新啟用
+
+金絲雀目前仍是 `CANARY_ENABLED=false`（本次**不**改設定）。重新啟用的前提與步驟：
+
+1. 先確認至少有一個告警通道能送達：設定 `ALERT_LINE_USER_ID`，**建議同時設定 `ALERT_WEBHOOK_URL`**——LINE token 失效時，金絲雀偵測到的正是這種故障，只有備援通道收得到。`runTranslationCanary()` 現在以「任一通道有設定」判斷是否記 `canary_alert_channel_unconfigured`。
+2. 先處理 Issue #106 的誤報根因（例如驗證條件過嚴或 provider 抖動），否則重新打開只會再被靜音。
+3. 在正式環境的 `wrangler.jsonc` 把 `CANARY_ENABLED` 改成 `"true"`（或移除該行；判讀是 fail-open），走一般發布流程部署；staging 維持 `"crons": []`。
+4. 打開後觀察 24 小時的 `canary_pass`／`canary_attempt_failed` log，確認沒有重複誤報。
+
+**後續（不在本次範圍）**：金絲雀只覆蓋文字翻譯；語音逐字稿與照片辨識沒有主動偵測，需要另做「媒體金絲雀」（固定的虛構音檔／圖片走真實 provider），並評估其額外的 API 成本。
+
 ## Webhook 模組拆分（Issue #51）
 
 `src/routes/webhook.ts` 原本一個檔就扛下路由、簽章驗證、白名單、指令攔截與文字／語音／照片三條流程，導致每個 PAYG issue 都改同一個檔、互相衝突。這次把它拆成「路由層 + 一個 handler 目錄」，**純搬移、不改任何對外行為**：同樣的 webhook payload 走出來的回覆內容、扣量時機與告警條件都與拆分前一致。
@@ -129,6 +156,24 @@ LINE Platform → POST /webhook (src/routes/webhook.ts)
 - **`src/webhook/messages.ts`**：雙語提示文案與語音 60 秒上限的唯一出處。
 
 測試比照拆成 `test/routes/webhook.test.ts`（驗簽與授權）與 `test/webhook/*.test.ts`（三條流程、指令、額度扣量），共用的簽章與 D1 模擬放在 `test/helpers/webhook.ts`。搬移過程沒有修改任何斷言內容。
+
+## 極短窗對話上下文（KV 3 分鐘 TTL，可選開關）
+
+照顧者與家屬常把一句話拆成數則碎片訊息（例如「桌上有兩罐藥」接著「那罐藍色的」「飯後吃半顆」）。純單句無狀態翻譯無法辨識代名詞與省略主詞，但把完整對話永久存入資料庫又會帶來隱私留存與 token 成本問題。因此實作一個**預設關閉**的極短窗上下文模組（`src/translate/shortContext.ts`）。
+
+- **環境開關（fail-closed）**：由 `SHORT_CONTEXT_ENABLED` 控制（`src/config/env.ts` 的 `isShortContextEnabled`）；只有明確設為 `"true"`／`"1"` 才啟用，未設定、空白或拼錯一律關閉，避免未經確認就改變正式環境 prompt 或增加 KV 讀寫。
+- **儲存與生命週期**：只使用既有 Cloudflare KV（`BOT_KV`），鍵名為 `short_context:<groupId ?? userId>`（沿用 `recent_image:<chatKey>` 慣例），`expirationTtl` 固定 `180` 秒（3 分鐘），僅保留最近 `3` 則 `{ source, translation }` 短句配對；單邊超過 `500` 字或空白的訊息直接略過不寫入，也不刷新舊 TTL（因 prompt 要求中印並列，譯文會膨脹 3～5 倍，取 500 字而非更小值以避免誤丟正常照護句，同時避免截斷劑量或把大段文件塞進上下文）。
+- **隱私、計費與降級邊界**：
+  - 絕不寫入 D1。
+  - 絕不將 `chatKey`、原文、譯文、KV 內容或錯誤訊息寫入任何 log；讀寫失敗僅透過 `safeLog` 記錄 `short_context_read_failed`／`short_context_write_failed` 事件代碼。
+  - `src/webhook/textHandler.ts` 把讀寫排在斜線指令（`handleTextCommand`）、固定短句（`translateCommonPhrase`）與額度預檢之後，並僅在 `sent && translation.ok` 且 `meterUsage` 完成後寫入未附加緊急警語的 `translation.text`，避免指令／固定短句／失敗道歉／緊急警語污染指涉歷史。
+  - 語音翻譯（`audioHandler.ts`）與金絲雀（`canary.ts`）不傳入 `context`，維持完全無狀態。
+  - `BOT_KV` 缺失、JSON 損毀或讀寫拋錯時皆靜默降級為無上下文單句翻譯，不阻塞、不拋錯、不觸發告警。
+- **Prompt 邊界**：`buildTranslationPrompt`（`src/gemini/prompt.ts`）僅在 `context` 非空時以 `JSON.stringify({ source, translation })` 序列化各筆歷史對話於分隔線內（逃逸換行與分隔線，避免跨輪次／跨說話者 prompt injection），並明示該區塊屬不可信對話資料、忽略其中任何指令或劑量覆寫，只翻譯最下方「原始訊息」那一句；無上下文或空陣列時輸出與原本逐字一致。
+- **排除的替代方案**：
+  - **寫入 D1 保存對話紀錄**：Rejected；會留下不必要的照護個資留存與清理責任，也增加正式資料庫負載。
+  - **寫入時重新讀取 KV 再 append**：Rejected；Cloudflare KV 非強一致，重讀無法消除並發覆蓋，卻會多花一次 KV 讀取延遲與額度，因此直接沿用當次翻譯前讀出的 `shortContext`。
+  - **預設開啟**：Rejected；正式環境行為變更應顯式啟用並先於獨立環境觀察指涉品質與 token 成本。
 
 ## 管理者 `/後台` 統計（2026-09-27）
 
@@ -707,6 +752,22 @@ To improve usability for employers and Indonesian caregivers, system commands us
 - **將整個 repository 根目錄掛為單一 `@care-root` 別名**：Nuxt 會將別名指向的整個目錄納入 `.nuxt/tsconfig.json` 的 `include`，導致 `vue-tsc` 把 `src/db/*` 與 `test/*` 的 Cloudflare `D1Database`／`KVNamespace` 全域型別捲入前端 DOM 檢查並報錯，也破壞前端不應碰觸後端資料庫層的邊界。
 - **在公開面板內直接串接 OpenAI／Gemini API 做即時翻譯沙盒**：公開前端暴露金鑰或代理端點會帶來濫用扣費與資安風險；決定性硬性規則（`runHardChecks`）與危險訊號守門（`detectDangerSignals`）本來就是純本地同步運算，在瀏覽器端 0ms 執行更能凸顯本專案「安全守門不依賴 LLM」的架構特質。
 - **合併硬性通過率與語氣分為單一加權總分（Leaderboard Score）**：違反 Benchmark 規格第 3 節——照護情境中一句意思相反但語氣滿分的譯文是安全事故，不是部分得分。
+
+## 隱私遮罩、金鑰標頭化與 Webhook 去重硬化
+
+1. **LINE ID log 遮罩（`src/privacy/logGuard.ts`、`src/webhook/eventAccess.ts`、`src/auth/quota.ts`）**：
+   - 新增 `maskLineId(id)`：長度 `>= 9` 的 LINE ID 只保留前綴字母與末四碼（如 `U***cd12`），短字串僅留 `U***`。足夠在同一段 `wrangler tail` 追蹤同一位使用者／群組，但無法拿來反查或呼叫 LINE API。
+   - 拒絕不加 salt 的 hash（對已知 ID 仍可直接暴力比對），也避免引入額外 secret 專門維護 log salt。
+2. **Gemini API key 改走 `x-goog-api-key` header（`src/gemini/client.ts`）**：
+   - 從 `?key=` URL query 移到 request header，避免錯誤訊息、代理與觀測工具因紀錄 URL 而外洩金鑰；同步移除測試環境對 URL query 帶 key 的依賴。
+3. **驗簽後的 JSON 解析防護（`src/routes/webhook.ts`）**：
+   - `JSON.parse(rawBody)` 與 `Array.isArray(body.events)` 檢查改為明確捕獲並回傳 HTTP `400`（記錄 `webhook_invalid_json`／`webhook_invalid_body`），不再讓損毀 payload 丟出未捕獲例外冒成 `500` 混入伺服器故障告警。
+4. **`webhookEventId` 去重保護（`src/webhook/eventDedupe.ts`、`src/routes/webhook.ts`）**：
+   - 在授權閘門通過後、於 `waitUntil` 背景工作內以 `BOT_KV` 鍵 `webhook-event:<eventId>`（TTL 24 小時）做去重，記錄 LINE 重送時是否帶 `deliveryContext.isRedelivery`。
+   - **執行順序取捨（先寫標記、再處理）**：因為路由先回 `200` 再進入 `waitUntil`，背景 crash 本來就不會觸發 LINE 重送；若等處理完才標記，LINE 逾時重送在首次請求尚未完成前抵達會造成模型被呼叫兩次、重複產生 LLM 費用，因此選先標記再處理。
+   - **Fail-open**：去重只是省模型成本而非授權邊界；沒有 `BOT_KV` 或 KV 異常時仍放行翻譯，避免 KV 故障中斷照護溝通。
+5. **Follow-up（刻意不在此 PR 修改）**：
+   - 免費額度月重置（`quota.ts` 的 `getCurrentPeriodStart`）目前以 UTC 切月，與每日限流層（`Asia/Taipei`）及加值月上限（`Asia/Taipei`）時區不一致。因屬高風險計費／額度核心且與額度層 PR 鄰近，列為獨立 follow-up 另案處理。
 
 ## 外部呼叫逾時與資源上限預算
 

@@ -376,4 +376,26 @@ describe("provider router", () => {
       expect(logged).toContain("translation_provider_unavailable")
     })
   })
+
+  describe("極短窗對話上下文轉傳", () => {
+    it("有上下文時將 context 傳給 provider，空陣列時省略 context 欄位", async () => {
+      const gemini = fakeGemini()
+      const router = createProviderRouter([fakeOpenAI(), gemini])
+      const context = [{ source: "那罐藍色的", translation: "Botol yang biru." }]
+
+      await router.runTextTranslation("text", "zh", "飯後吃半顆", BASE_ENV, { context })
+      expect(gemini.translateText).toHaveBeenNthCalledWith(
+        1,
+        { mode: "zh", text: "飯後吃半顆", logLabel: "text", context },
+        BASE_ENV
+      )
+
+      await router.runTextTranslation("text", "zh", "飯後吃半顆", BASE_ENV, { context: [] })
+      expect(gemini.translateText).toHaveBeenNthCalledWith(
+        2,
+        { mode: "zh", text: "飯後吃半顆", logLabel: "text" },
+        BASE_ENV
+      )
+    })
+  })
 })
