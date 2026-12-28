@@ -4,9 +4,10 @@
 
 import type { Env } from "../config/env"
 import { safeLog } from "../privacy/logGuard"
-import { sendAlert } from "../ops/alert"
+import { sendThrottledAlert } from "../ops/alert"
 import { createCircuitBreaker, type CircuitBreaker, type CircuitState } from "./circuitBreaker"
 import type { LanguageMode } from "./languageDetect"
+import type { ShortContextEntry } from "./shortContext"
 import {
   calculateProviderUnits,
   type InlineMedia,
@@ -57,6 +58,8 @@ type TextTranslationTask = Extract<TranslationTask, "text" | "audio">
 export interface TranslationRunOptions {
   // chain 全數失敗時要不要主動推播告警。見 runChain 的說明。
   alertOnExhausted?: boolean
+  // 極短窗對話上下文；僅在 SHORT_CONTEXT_ENABLED 開啟且為聊天文字任務時由 handler 傳入。
+  context?: readonly ShortContextEntry[]
 }
 
 export interface ProviderRouterOptions {
@@ -209,7 +212,13 @@ export const createProviderRouter = (
     // 告警內容只帶步驟標籤（text／audio_transcript…），不帶訊息內容，維持 logGuard 的隱私界線。
     safeLog({ type: "translation_chain_exhausted", detail: step })
     if (alertOnExhausted) {
-      await sendAlert(`翻譯全數失敗（${step}）：使用者已收到道歉訊息，請檢查 provider 狀態`, env)
+      // 走節流且以 step 分鍵：provider 掛掉時每一則訊息都會走到這裡，不節流會一則訊息推一則告警；
+      // 分 step 是因為 text 與 audio_transcript 等可能是不同 provider 壞掉，各自至少要通知一次。
+      await sendThrottledAlert(
+        `translation-chain-exhausted:${step}`,
+        `翻譯全數失敗（${step}）：使用者已收到道歉訊息，請檢查 provider 狀態`,
+        env
+      )
     }
 
     return { ok: false, text: null, providerId: null }
@@ -224,13 +233,21 @@ export const createProviderRouter = (
     options: TranslationRunOptions = {}
   ): Promise<ProviderOutcome> => {
     const logLabel = task === "audio" ? "audio_translation" : "text"
+    const { context, ...runOptions } = options
     return runChain(
       task,
       logLabel,
       env,
       (provider, callOptions) =>
-        provider.translateText?.({ mode, text, logLabel }, env, callOptions),
-      options
+        // 空上下文時不附帶多餘欄位，避免破壞既有 provider 請求形狀與呼叫斷言。
+        provider.translateText?.(
+          context && context.length > 0
+            ? { mode, text, logLabel, context }
+            : { mode, text, logLabel },
+          env,
+          callOptions
+        ),
+      runOptions
     )
   }
 

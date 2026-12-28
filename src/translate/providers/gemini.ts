@@ -33,7 +33,7 @@ export const geminiProvider: TranslationProvider = {
   isConfigured: (env) => Boolean(env.GEMINI_API_KEY),
   translateText: (request, env, options) =>
     callGemini(
-      buildTranslationPrompt(request.mode, request.text),
+      buildTranslationPrompt(request.mode, request.text, request.context),
       env.GEMINI_API_KEY,
       getTextModel(env),
       undefined,

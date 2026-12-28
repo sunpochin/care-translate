@@ -1,6 +1,6 @@
-// 檔案用途：封裝 Gemini generateContent HTTP 呼叫、逾時重試與輸出 token 上限檢查。
+// 檔案用途：封裝 Gemini generateContent HTTP 呼叫、逾時重試、標頭金鑰驗證與輸出 token 上限檢查。
 // 所在層：src/gemini，負責與 Google Gemini API 通訊的外部服務轉接層。
-// 主要關聯：由 src/translate/providers/gemini.ts 與驗證腳本呼叫；失敗分類供熔斷器判斷，時間預算見 TECHNICAL.md「外部呼叫逾時與資源上限預算」，log 遵守 src/privacy/logGuard.ts。
+// 主要關聯：由 src/translate/providers/gemini.ts 與 scripts/ 下的驗證／跑分腳本呼叫；失敗分類供熔斷器判斷，時間預算見 TECHNICAL.md「外部呼叫逾時與資源上限預算」，log 遵守 src/privacy/logGuard.ts。
 
 import type { GeminiGenerateContentResponse } from "./types"
 import { safeLog } from "../privacy/logGuard"
@@ -34,6 +34,7 @@ export interface GeminiCallOptions {
 
 const requestGemini = (
   endpoint: string,
+  apiKey: string,
   prompt: string,
   signal: AbortSignal,
   inlineDataPart?: GeminiInlineDataPart,
@@ -48,7 +49,9 @@ const requestGemini = (
 
   return fetch(endpoint, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    // API key 放 header 而不是 ?key= query：URL 會被 fetch 錯誤訊息、代理與觀測工具整串記下來，
+    // header 不會出現在這些地方，可避免 key 隨 URL 外洩（Google 官方同樣支援 x-goog-api-key）。
+    headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
     body: JSON.stringify({
       contents: [{ parts }],
       generationConfig: {
@@ -68,7 +71,7 @@ export const callGemini = async (
   inlineDataPart?: GeminiInlineDataPart,
   options: GeminiCallOptions = {}
 ): Promise<string | null> => {
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`
 
   // 單一 controller 承擔「總預算」：任何一次嘗試或讀 body 都不可能超過截止時間，
   // 因此每次嘗試的實際逾時就是 deadline - now，無須再疊第二層計時器。
@@ -77,7 +80,14 @@ export const callGemini = async (
   const timeout = setTimeout(() => controller.abort(), GEMINI_TOTAL_BUDGET_MS)
 
   try {
-    let response = await requestGemini(endpoint, prompt, controller.signal, inlineDataPart, options)
+    let response = await requestGemini(
+      endpoint,
+      apiKey,
+      prompt,
+      controller.signal,
+      inlineDataPart,
+      options
+    )
 
     for (
       let attempt = 0;
@@ -92,7 +102,14 @@ export const callGemini = async (
       }
       safeLog({ type: "gemini_retry", status: response.status })
       await wait(RETRY_DELAY_MS)
-      response = await requestGemini(endpoint, prompt, controller.signal, inlineDataPart, options)
+      response = await requestGemini(
+        endpoint,
+        apiKey,
+        prompt,
+        controller.signal,
+        inlineDataPart,
+        options
+      )
     }
 
     if (!response.ok) {

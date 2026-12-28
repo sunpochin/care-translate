@@ -1,6 +1,6 @@
-// 檔案用途：驗證 Gemini client 的請求格式、重試、截斷拒絕、usage log 隱私與失敗分類回報。
-// 所在層：test/gemini，對應 src/gemini/client.ts；使用 mock fetch 離線驗證外部服務邊界。
-// 主要關聯：src/translate/providers/gemini.ts 與熔斷器依賴這裡的 null 回傳語意與 onFailure 分類。
+// 檔案用途：驗證 Gemini API client 的成功回應解析、x-goog-api-key header 傳遞、錯誤退避重試、逾時／截斷防護、usage log 隱私與失敗分類回報。
+// 所在層：test/gemini，保護 src/gemini/client.ts 的 HTTP 呼叫契約與金鑰不落入 URL 的隱私邊界。
+// 主要關聯：src/translate/providers/gemini.ts 與熔斷器依賴這裡的 null 回傳語意與 onFailure 分類，log 對應 src/privacy/logGuard.ts。
 
 import { describe, it, expect, vi, afterEach } from "vitest"
 import { callGemini } from "../../src/gemini/client"
@@ -326,5 +326,22 @@ describe("callGemini", () => {
       callGemini("prompt", "fake-key", undefined, undefined, { onFailure })
     ).resolves.toBeNull()
     expect(onFailure).toHaveBeenLastCalledWith("fetch_error")
+  })
+
+  it("sends the Gemini API key in the x-goog-api-key header rather than the URL query string", async () => {
+    const fetchSpy = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        candidates: [{ content: { parts: [{ text: "hasil" }] } }]
+      })
+    })
+    vi.stubGlobal("fetch", fetchSpy)
+
+    await callGemini("prompt", "secret-gemini-key-123")
+
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit]
+    expect(url).not.toContain("key=")
+    expect(url).not.toContain("secret-gemini-key-123")
+    expect((init.headers as Record<string, string>)["x-goog-api-key"]).toBe("secret-gemini-key-123")
   })
 })
