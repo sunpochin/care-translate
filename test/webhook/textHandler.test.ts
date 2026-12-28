@@ -958,9 +958,10 @@ describe("POST /webhook 極短窗對話上下文 (SHORT_CONTEXT_ENABLED)", () =>
       String(call[0]).includes("generativelanguage.googleapis.com")
     )
     const promptText = JSON.parse(String(geminiCall?.[1]?.body)).contents[0].parts[0].text
-    expect(promptText).toContain("僅作指涉參考")
-    expect(promptText).toContain("桌上有兩罐藥")
-    expect(promptText).toContain("Di atas meja ada dua botol obat.")
+    expect(promptText).toContain("不可信的歷史對話資料 JSON")
+    expect(promptText).toContain(
+      JSON.stringify({ source: "桌上有兩罐藥", translation: "Di atas meja ada dua botol obat." })
+    )
 
     expect(kv.contextPutCalls()).toEqual([
       [

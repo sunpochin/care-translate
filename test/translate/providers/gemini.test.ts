@@ -97,9 +97,10 @@ describe("geminiProvider", () => {
     )
 
     const promptText = requestOf(fetchSpy).body.contents[0].parts[0].text
-    expect(promptText).toContain("僅作指涉參考")
-    expect(promptText).toContain("那罐藍色的")
-    expect(promptText).toContain("Botol yang berwarna biru.")
+    expect(promptText).toContain("不可信的歷史對話資料 JSON")
+    expect(promptText).toContain(
+      JSON.stringify({ source: "那罐藍色的", translation: "Botol yang berwarna biru." })
+    )
     expect(promptText).toContain("原始訊息：\n飯後吃半顆")
   })
 
