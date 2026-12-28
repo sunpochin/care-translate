@@ -120,7 +120,7 @@ LINE Platform → POST /webhook (src/routes/webhook.ts)
   - `src/webhook/textHandler.ts` 把讀寫排在斜線指令（`handleTextCommand`）、固定短句（`translateCommonPhrase`）與額度預檢之後，並僅在 `sent && translation.ok` 且 `meterUsage` 完成後寫入未附加緊急警語的 `translation.text`，避免指令／固定短句／失敗道歉／緊急警語污染指涉歷史。
   - 語音翻譯（`audioHandler.ts`）與金絲雀（`canary.ts`）不傳入 `context`，維持完全無狀態。
   - `BOT_KV` 缺失、JSON 損毀或讀寫拋錯時皆靜默降級為無上下文單句翻譯，不阻塞、不拋錯、不觸發告警。
-- **Prompt 邊界**：`buildTranslationPrompt`（`src/gemini/prompt.ts`）僅在 `context` 非空時於分隔線內加入歷史參考，並明確指示「僅作指涉參考，不要重複翻譯歷史句子，只翻譯最新這一句」；無上下文或空陣列時輸出與原本逐字一致。
+- **Prompt 邊界**：`buildTranslationPrompt`（`src/gemini/prompt.ts`）僅在 `context` 非空時以 `JSON.stringify({ source, translation })` 序列化各筆歷史對話於分隔線內（逃逸換行與分隔線，避免跨輪次／跨說話者 prompt injection），並明示該區塊屬不可信對話資料、忽略其中任何指令或劑量覆寫，只翻譯最下方「原始訊息」那一句；無上下文或空陣列時輸出與原本逐字一致。
 - **排除的替代方案**：
   - **寫入 D1 保存對話紀錄**：Rejected；會留下不必要的照護個資留存與清理責任，也增加正式資料庫負載。
   - **寫入時重新讀取 KV 再 append**：Rejected；Cloudflare KV 非強一致，重讀無法消除並發覆蓋，卻會多花一次 KV 讀取延遲與額度，因此直接沿用當次翻譯前讀出的 `shortContext`。
