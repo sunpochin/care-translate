@@ -489,4 +489,81 @@ describe("photoGuard（Issue #72）", () => {
       expect(applyPhotoGuard(valid, FALLBACK).failureType, valid).toBeUndefined()
     }
   })
+
+  it("中文百分比（如百分之五）應與阿拉伯 % 記號維持一致尺度，不得放行 0.05% 百倍濃度誤差", () => {
+    const hundredfoldError = applyPhotoGuard(
+      buildText(
+        "使用百分之五葡萄糖溶液",
+        "Gunakan larutan glukosa 0.05%",
+        "使用 0.05% 葡萄糖溶液",
+        "無"
+      ),
+      FALLBACK
+    )
+    expect(hundredfoldError.failureType).toBe("number_mismatch")
+    expect(hundredfoldError.mismatchedSections).toEqual(["summary", "translation"])
+
+    const unitMismatch = applyPhotoGuard(
+      buildText("使用百分之五葡萄糖溶液", "Gunakan 5 mg", "使用 5 毫克", "無"),
+      FALLBACK
+    )
+    expect(unitMismatch.failureType).toBe("number_mismatch")
+    expect(unitMismatch.mismatchedSections).toEqual(["summary", "translation"])
+
+    const validPercent = applyPhotoGuard(
+      buildText("使用百分之五葡萄糖溶液", "Gunakan larutan glukosa 5%", "使用 5% 葡萄糖溶液", "無"),
+      FALLBACK
+    )
+    expect(validPercent.failureType).toBeUndefined()
+
+    const validPersen = applyPhotoGuard(
+      buildText(
+        "使用百分之五葡萄糖溶液",
+        "Gunakan larutan glukosa 5 persen",
+        "使用 5% 葡萄糖溶液",
+        "無"
+      ),
+      FALLBACK
+    )
+    expect(validPersen.failureType).toBeUndefined()
+
+    const arabicPercentMismatch = applyPhotoGuard(
+      buildText(
+        "使用 5% 葡萄糖溶液",
+        "Gunakan larutan glukosa 0.05%",
+        "使用 0.05% 葡萄糖溶液",
+        "無"
+      ),
+      FALLBACK
+    )
+    expect(arabicPercentMismatch.failureType).toBe("number_mismatch")
+    expect(arabicPercentMismatch.mismatchedSections).toEqual(["summary", "translation"])
+  })
+
+  it("省略前導零的中文小數（如點五毫克）應解析為 0.5 並阻擋 5mg 十倍誤差，同時不誤傷點眼藥水與幾點鐘", () => {
+    const omittedZeroTenfold = applyPhotoGuard(
+      buildText("每次點五毫克", "5 mg sekali minum", "每次 5 毫克", "無"),
+      FALLBACK
+    )
+    expect(omittedZeroTenfold.failureType).toBe("number_mismatch")
+    expect(omittedZeroTenfold.mismatchedSections).toEqual(["summary", "translation"])
+
+    const validOmittedZero = applyPhotoGuard(
+      buildText("每次點五毫克", "0.5 mg sekali minum", "每次 0.5 毫克", "無"),
+      FALLBACK
+    )
+    expect(validOmittedZero.failureType).toBeUndefined()
+
+    const validEyeDropVerb = applyPhotoGuard(
+      buildText("睡前點一滴", "Teteskan 1 tetes sebelum tidur", "睡前點 1 滴", "無"),
+      FALLBACK
+    )
+    expect(validEyeDropVerb.failureType).toBeUndefined()
+
+    const validClockTime = applyPhotoGuard(
+      buildText("8點一顆", "Jam 8 minum 1 tablet", "8 點 1 顆", "無"),
+      FALLBACK
+    )
+    expect(validClockTime.failureType).toBeUndefined()
+  })
 })

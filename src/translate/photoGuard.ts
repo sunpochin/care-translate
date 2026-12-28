@@ -72,11 +72,22 @@ const extractSections = (text: string): PhotoSections | null => {
 const normalizeDigits = (text: string): string =>
   text.replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
 
+type GuardNumberKind = "number" | "percent"
+
+interface ParsedGuardToken {
+  kind: GuardNumberKind
+  value: number
+}
+
+const makeNumberKey = (kind: GuardNumberKind, value: number): string => `${kind}:${value}`
+
 // 一個 token 最多只有一個分隔符號，可能是千分位逗號也可能是小數點（逗號當小數點是常見寫法，
 // 例如藥單寫「0,5mg」）。判斷方式跟 src/translate/safetyGuard.ts 的 parseMeasurement 與翻譯品質
 // benchmark 的千分位規則一致：分隔符號後面剛好 3 位數字才當千分位去掉，否則一律當小數點解析。
+// 同時連同後面的百分比／千分比標記（%、％、‰、persen）一起擷取，讓「百分之五」「5%」「5 persen」落在同一尺度，
+// 避免「百分之五」被當成 0.05 後放行「0.05%」這種百倍濃度錯誤。
 // Codex review：原本不分青紅皂白把逗號當千分位去掉，「0,5mg」會被吃成 5，跟「5mg」的摘要錯誤配對。
-const NUMBER_TOKEN_PATTERN = /\d+(?:[.,]\d+)?/g
+const NUMBER_TOKEN_PATTERN = /\d+(?:[.,]\d+)?(?:[ \t]*(?:[%％‰]|persen(?![a-zA-Z])))?/gi
 
 //
 // 千分位只在「整數部分本身像一個千分位開頭」時成立：1～3 位、且不是 0 開頭。
@@ -95,16 +106,31 @@ const parseNumberToken = (raw: string): number => {
   return Number(`${whole}.${fraction}`)
 }
 
-const extractNumberTokens = (text: string): { token: string; value: number }[] => {
+const extractNumberTokens = (text: string): { token: string; key: string }[] => {
   const normalized = normalizeDigits(text)
   const matches = normalized.match(NUMBER_TOKEN_PATTERN) ?? []
   return matches
-    .map((token) => ({ token, value: parseNumberToken(token) }))
-    .filter(({ value }) => !Number.isNaN(value))
+    .map((raw) => {
+      const token = raw.trim()
+      if (/[ \t]*‰$/.test(token)) {
+        const value = parseNumberToken(token.replace(/[ \t]*‰$/, ""))
+        if (Number.isNaN(value)) return null
+        return { token, key: makeNumberKey("percent", Number((value / 10).toPrecision(12))) }
+      }
+      if (/(?:[%％]|persen)$/i.test(token)) {
+        const value = parseNumberToken(token.replace(/[ \t]*(?:[%％]|persen)$/i, ""))
+        if (Number.isNaN(value)) return null
+        return { token, key: makeNumberKey("percent", value) }
+      }
+      const value = parseNumberToken(token)
+      if (Number.isNaN(value)) return null
+      return { token, key: makeNumberKey("number", value) }
+    })
+    .filter((item): item is { token: string; key: string } => item !== null)
 }
 
-const extractNumbers = (text: string): number[] =>
-  extractNumberTokens(text).map(({ value }) => value)
+const extractNumberKeys = (text: string): string[] =>
+  extractNumberTokens(text).map(({ key }) => key)
 
 // 藥袋原文常用中文數字（「每日三次」），印尼文翻譯則幾乎一定寫成阿拉伯數字（「3 kali sehari」）。
 // 只用阿拉伯數字當原文集合的話，印尼文方向的檢查幾乎每張藥袋都會誤報，所以原文額外加入中文數字的值。
@@ -132,7 +158,14 @@ const CHINESE_SECTION_UNITS: Record<string, number> = {
   億: 100_000_000,
   亿: 100_000_000
 }
+const CHINESE_DECIMAL_DIGIT_CHARS = "零〇一二三四五六七八九"
 const CHINESE_NUMERAL_CHARS = "零〇一二兩两三四五六七八九十百千萬万億亿"
+// 省略整數前導零的中文小數（如「每次點五毫克」「點二五顆」）；必須避開前面已有數字的「8點一顆」
+// 以及後面接著「滴／次／下／天／回／遍」的動詞用法（「睡前點一滴」「每日點三次」）。
+const CHINESE_LEADING_DECIMAL_PATTERN = new RegExp(
+  `(?<![${CHINESE_NUMERAL_CHARS}\\d０-９])[點点]\\s*([${CHINESE_DECIMAL_DIGIT_CHARS}]+)(?![ \\t]*(?:滴|次|下|天|回|遍))`,
+  "g"
+)
 // 把「點／点」「分之」「又」以及「萬／億」連在一起擷取（允許 OCR 在符號前後或「分之」之間插入空白／換行），
 // 避免「零點 五」「四分之 一」「一又 二分之一」被拆成 0、5、4、1 等子數字放行倍數劑量錯誤。
 const CHINESE_NUMERAL_TOKEN_PATTERN = new RegExp(
@@ -244,17 +277,26 @@ const parseSimpleChineseDecimalOrInt = (raw: string): number | null => {
   return Number(`${whole}.${fraction}`)
 }
 
-const parseChineseFraction = (raw: string): number | null => {
+const parseChineseFraction = (raw: string): ParsedGuardToken | null => {
   const parts = raw.split("分之")
   if (parts.length !== 2) return null
   const [denomRaw = "", numerRaw = ""] = parts
-  const denom = parseSimpleChineseDecimalOrInt(denomRaw)
   const numer = parseSimpleChineseDecimalOrInt(numerRaw)
-  if (denom === null || numer === null || denom === 0) return null
-  return numer / denom
+  if (numer === null) return null
+  // 「百分之X」對應阿拉伯數字的「X%」，「千分之X」對應「(X/10)%」，與阿拉伯比例記號維持同一百分比尺度，
+  // 不可直接除成 0.05 而放行「0.05%」這種百倍濃度誤差。
+  if (denomRaw === "百" || denomRaw === "一百") {
+    return { kind: "percent", value: numer }
+  }
+  if (denomRaw === "千" || denomRaw === "一千") {
+    return { kind: "percent", value: Number((numer / 10).toPrecision(12)) }
+  }
+  const denom = parseSimpleChineseDecimalOrInt(denomRaw)
+  if (denom === null || denom === 0) return null
+  return { kind: "number", value: numer / denom }
 }
 
-const parseChineseNumeralToken = (raw: string): number | null => {
+const parseChineseNumeralToken = (raw: string): ParsedGuardToken | null => {
   // 先壓掉 OCR 在複合中文數字（「零點 五」「四分之 一」「一又 二分之 一」）裡插入的空白與換行。
   const compact = raw.replace(/\s+/g, "")
   if (compact.includes("又")) {
@@ -265,15 +307,16 @@ const parseChineseNumeralToken = (raw: string): number | null => {
     if (wholeRaw.length === 0 || /[點点]|分之/.test(wholeRaw)) return null
     const whole = parseChineseNumeral(wholeRaw)
     const fraction = parseChineseFraction(fractionRaw)
-    if (whole === null || fraction === null) return null
-    return whole + fraction
+    if (whole === null || fraction === null || fraction.kind !== "number") return null
+    return { kind: "number", value: whole + fraction.value }
   }
   if (compact.includes("分之")) return parseChineseFraction(compact)
-  return parseSimpleChineseDecimalOrInt(compact)
+  const parsed = parseSimpleChineseDecimalOrInt(compact)
+  return parsed === null ? null : { kind: "number", value: parsed }
 }
 
-const extractChineseNumerals = (text: string): number[] => {
-  const values: number[] = []
+const extractChineseNumeralKeys = (text: string): string[] => {
+  const keys: string[] = []
   let remaining = text
 
   // 1. 先抽出「<整數><量詞>半」（如「一顆半」→ 1.5、「兩湯匙半」→ 2.5、「一個半小時」→ 1.5），避免整數被單獨拆出。
@@ -287,7 +330,7 @@ const extractChineseNumerals = (text: string): number[] => {
       }
       const base = parseSimpleChineseDecimalOrInt(numRaw)
       if (base !== null && Number.isInteger(base)) {
-        values.push(base + 0.5)
+        keys.push(makeNumberKey("number", base + 0.5))
       }
       return " "
     }
@@ -301,7 +344,7 @@ const extractChineseNumerals = (text: string): number[] => {
         return full
       }
       if (numRaw === "一") {
-        values.push(0.5)
+        keys.push(makeNumberKey("number", 0.5))
       }
       return " "
     }
@@ -309,19 +352,29 @@ const extractChineseNumerals = (text: string): number[] => {
 
   // 3. 獨立的「半顆」「半包」「半小時」代表 0.5。
   remaining = remaining.replace(STANDALONE_HALF_UNIT_PATTERN, () => {
-    values.push(0.5)
+    keys.push(makeNumberKey("number", 0.5))
     return " "
   })
 
-  // 4. 其餘整數、小數、分數與帶分數。
+  // 4. 省略前導零的中文小數（如「每次點五毫克」→ 0.5），先遮掉以免後續被拆出整數 5。
+  remaining = remaining.replace(CHINESE_LEADING_DECIMAL_PATTERN, (_full, fracRaw: string) => {
+    const fracDigits = [...fracRaw].map((ch) => CHINESE_DIGITS[ch]).join("")
+    const value = Number(`0.${fracDigits}`)
+    if (!Number.isNaN(value)) {
+      keys.push(makeNumberKey("number", value))
+    }
+    return " "
+  })
+
+  // 5. 其餘整數、小數、分數、百分比與帶分數。
   for (const token of remaining.match(CHINESE_NUMERAL_TOKEN_PATTERN) ?? []) {
     const parsed = parseChineseNumeralToken(token)
-    if (parsed !== null && !Number.isNaN(parsed)) {
-      values.push(parsed)
+    if (parsed !== null && !Number.isNaN(parsed.value)) {
+      keys.push(makeNumberKey(parsed.kind, parsed.value))
     }
   }
 
-  return values
+  return keys
 }
 
 const MISMATCH_SUMMARY_TEXT =
@@ -386,17 +439,17 @@ export const applyPhotoGuard = (rawText: string, fallbackMessage: string): Photo
   }
 
   const rawNumbers = new Set([
-    ...extractNumbers(sections.辨識原文),
-    ...extractChineseNumerals(sections.辨識原文)
+    ...extractNumberKeys(sections.辨識原文),
+    ...extractChineseNumeralKeys(sections.辨識原文)
   ])
-  const summaryMismatch = extractNumbers(sections.中文摘要).some((n) => !rawNumbers.has(n))
+  const summaryMismatch = extractNumberKeys(sections.中文摘要).some((k) => !rawNumbers.has(k))
   // 印尼文翻譯是看護真正照著做的那一段，舊版只檢查中文摘要，譯文把 500mg 寫成 50mg 完全沒人發現。
   // 只檢查「譯文 ⊆ 原文」，不檢查「原文 ⊆ 譯文」：日期、電話、批號在譯文裡本來就常被改寫或省略，
   // 檢查漏寫會讓幾乎每張藥袋都誤報；「多出一個原文沒有的數字」才是劑量寫錯的典型形狀。
   const translationTokens = [
     ...new Set(
       extractNumberTokens(sections.印尼文翻譯)
-        .filter(({ value }) => !rawNumbers.has(value))
+        .filter(({ key }) => !rawNumbers.has(key))
         .map(({ token }) => token)
     )
   ]
