@@ -1,6 +1,6 @@
 // 檔案用途：封裝 Gemini generateContent HTTP 呼叫、逾時重試、標頭金鑰驗證與輸出 token 上限檢查。
 // 所在層：src/gemini，負責與 Google Gemini API 通訊的外部服務轉接層。
-// 主要關聯：由 src/translate/providers/gemini.ts 與 scripts/ 下的驗證／跑分腳本呼叫；失敗分類供熔斷器判斷，時間預算見 TECHNICAL.md「外部呼叫逾時與資源上限預算」，log 遵守 src/privacy/logGuard.ts。
+// 主要關聯：由 src/translate/providers/gemini.ts 與 scripts/ 下的驗證／跑分腳本呼叫；失敗分類供熔斷器與金絲雀判斷，時間預算見 TECHNICAL.md「外部呼叫逾時與資源上限預算」，log 遵守 src/privacy/logGuard.ts。
 
 import type { GeminiGenerateContentResponse } from "./types"
 import { safeLog } from "../privacy/logGuard"
@@ -114,7 +114,7 @@ export const callGemini = async (
 
     if (!response.ok) {
       safeLog({ type: "gemini_api_error", status: response.status })
-      // 只在重試用盡後通報一次，讓 router 熔斷器以「邏輯呼叫」而不是單次重試為單位累計失敗。
+      // 只在重試用盡後通報一次，讓 router 熔斷器與金絲雀以「邏輯呼叫」而不是單次重試為單位累計失敗。
       options.onFailure?.(classifyHttpFailureStatus(response.status))
       return null
     }

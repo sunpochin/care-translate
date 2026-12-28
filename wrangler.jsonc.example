@@ -25,9 +25,15 @@
     "PAYMENTS_ENABLED": "false",
 
     // 翻譯金絲雀總開關（src/ops/canary.ts）。不設定或設成其他值都視為開啟（fail-open，跟上面
-    // PAYMENTS_ENABLED 方向相反，因為金絲雀只是監控，關掉不會曝露風險）。開源預設關閉以免誤報，
-    // 實際上線並設定好 ALERT_LINE_USER_ID 後再改為 "true"。
+    // PAYMENTS_ENABLED 方向相反，因為金絲雀只是監控，關掉不會曝露風險）。
+    // 誤報抑制（退避重試＋408/429/5xx 瞬斷與設定錯誤分流＋KV 連續失敗門檻）已實作，見 TECHNICAL.md；
+    // 公開範例仍預設關閉以免未設定 ALERT_LINE_USER_ID 的新環境誤報，實際環境確認有綁定 BOT_KV 與
+    // ALERT_LINE_USER_ID secret 後，再把未進版控的 wrangler.jsonc 改為 "true"。
     "CANARY_ENABLED": "false",
+
+    // 暫時性失敗（408／429／5xx／逾時／網路錯誤／熔斷開啟）連續幾次排程失敗才推播告警，預設 2 次（兩小時連續異常）。
+    // 若仍遇到跨小時的短暫限流抖動，可調高為 "3"；設定錯誤（401／403／404／缺 key）與譯文截斷仍會立即告警。
+    "CANARY_FAILURE_THRESHOLD": "2",
 
     // 極短窗對話上下文開關（src/translate/shortContext.ts，僅存 BOT_KV、180 秒 TTL）。
     // 預設關閉（fail-closed），需明確設為 "true" 才會讀寫近期短句配對。

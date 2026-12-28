@@ -12,6 +12,7 @@ import {
   calculateProviderUnits,
   type InlineMedia,
   type ProviderCallOptions,
+  type ProviderFailure,
   type ProviderFailureKind,
   type ProviderOutcome,
   type TranslationProvider,
@@ -58,6 +59,8 @@ type TextTranslationTask = Extract<TranslationTask, "text" | "audio">
 export interface TranslationRunOptions {
   // chain 全數失敗時要不要主動推播告警。見 runChain 的說明。
   alertOnExhausted?: boolean
+  // 選填的失敗觀測勾點，讓金絲雀能分辨暫時性錯誤／熔斷開啟與設定錯誤／截斷等異常。
+  onFailure?: (failure: ProviderFailure) => void
   // 極短窗對話上下文；僅在 SHORT_CONTEXT_ENABLED 開啟且為聊天文字任務時由 handler 傳入。
   context?: readonly ShortContextEntry[]
 }
@@ -135,7 +138,7 @@ export const createProviderRouter = (
       provider: TranslationProvider,
       callOptions: ProviderCallOptions
     ) => Promise<string | null> | undefined,
-    { alertOnExhausted = true }: TranslationRunOptions = {}
+    { alertOnExhausted = true, onFailure }: TranslationRunOptions = {}
   ): Promise<ProviderOutcome> => {
     const chain = resolveProviderChain(task, env)
     if (chain.length === 0) {
@@ -154,6 +157,8 @@ export const createProviderRouter = (
           type: "provider_circuit_skipped",
           detail: `${provider.id}:${step}:${attempt.state}`
         })
+        // 讓金絲雀知道此 provider 是因熔斷冷卻被跳過，而不是靜默落入 unknown。
+        onFailure?.({ providerId: provider.id, kind: "circuit_open" })
         continue
       }
       if (attempt.transitionedToHalfOpen) {
@@ -191,6 +196,7 @@ export const createProviderRouter = (
 
       const failureKind =
         reportedFailure ?? (threw ? (isAbortError(caughtError) ? "timeout" : "thrown") : undefined)
+      onFailure?.({ providerId: provider.id, kind: failureKind })
       const transition = circuitBreaker.recordFailure(provider.id, failureKind, attempt.generation)
       if (transition) {
         safeLog({

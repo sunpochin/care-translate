@@ -392,6 +392,54 @@ describe("provider router", () => {
       const logged = logSpy.mock.calls.map((call) => call[0] as string).join("\n")
       expect(logged).toContain("translation_provider_unavailable")
     })
+
+    it("轉接 onFailure 勾點，並在 provider 拋出例外或熔斷開啟時回報對應類別", async () => {
+      const failures: { providerId: string; kind?: string }[] = []
+      const router = createProviderRouter([
+        fakeOpenAI({
+          translateText: vi.fn(async (_req, _env, options?: ProviderCallOptions) => {
+            options?.onFailure?.("api_error")
+            return null
+          })
+        }),
+        fakeGemini({
+          translateText: vi.fn(async () => {
+            throw new Error("boom")
+          })
+        })
+      ])
+
+      const outcome = await router.runTextTranslation("text", "zh", "你好", WITH_OPENAI, {
+        alertOnExhausted: false,
+        onFailure: (failure) => failures.push(failure)
+      })
+
+      expect(outcome).toEqual({ ok: false, text: null, providerId: null })
+      expect(failures).toEqual([
+        { providerId: "openai", kind: "api_error" },
+        { providerId: "gemini", kind: "thrown" }
+      ])
+
+      // 驗證熔斷開啟時跳過 provider 仍會回報 circuit_open，讓金絲雀不會靜默落入 unknown。
+      const openFailures: { providerId: string; kind?: string }[] = []
+      const breaker = createCircuitBreaker({ failureThreshold: 1, cooldownMs: 60_000 })
+      breaker.recordFailure("openai", "timeout")
+      const openRouter = createProviderRouter(
+        [
+          fakeOpenAI({ translateText: vi.fn(async () => "ok") }),
+          fakeGemini({ translateText: vi.fn(async () => null) })
+        ],
+        { circuitBreaker: breaker }
+      )
+      await openRouter.runTextTranslation("text", "zh", "你好", WITH_OPENAI, {
+        alertOnExhausted: false,
+        onFailure: (failure) => openFailures.push(failure)
+      })
+      expect(openFailures).toEqual([
+        { providerId: "openai", kind: "circuit_open" },
+        { providerId: "gemini", kind: undefined }
+      ])
+    })
   })
 
   describe("熔斷器整合", () => {

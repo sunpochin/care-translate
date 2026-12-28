@@ -43,6 +43,7 @@
 | LINE API 呼叫（回覆、推播、抓內容） | `src/line/replyClient.ts`、`src/line/pushClient.ts`、`src/line/contentClient.ts` | 對應同名 `test/line/*.test.ts` |
 | LINE 雙語圖文選單（Rich Menu）規格、SVG 與部署腳本 | `src/line/richMenu.ts`、`scripts/setup-rich-menu.ts`，操作手冊見 [`docs/ops/rich-menu.md`](ops/rich-menu.md) | `test/line/richMenu.test.ts`、`test/scripts/setupRichMenu.test.ts` |
 | 失敗告警（LINE 推播給 owner） | `src/ops/alert.ts`（`sendAlert`；高頻失敗用 `sendThrottledAlert` 15 分鐘節流），統一走 `src/webhook/replyWithAlert.ts` 的固定順序 | `test/ops/alert.test.ts`、`test/auth/quotaDbFailureAlert.test.ts` |
+| 翻譯金絲雀（排程主動探測、瞬斷抑制、KV 連續失敗計數與恢復通知） | `src/ops/canary.ts`、`src/config/env.ts`（`CANARY_ENABLED`、`CANARY_FAILURE_THRESHOLD`）、`src/index.ts`（`scheduled`） | `test/ops/canary.test.ts`、`test/ops/scheduled.test.ts` |
 | Log 不得外洩個資的邊界 | `src/privacy/logGuard.ts` | `test/privacy/logGuard.test.ts` |
 | 環境變數與 Cloudflare bindings 型別 | `src/config/env.ts` | — |
 | 雙語系統文案（婉拒、語音上限提示等） | `src/webhook/messages.ts` | — |

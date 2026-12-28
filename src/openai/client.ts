@@ -72,11 +72,10 @@ export const callOpenAI = async (
     // reasoning token 用量會跟輸出文字共用同一個 max_output_tokens 額度，額度用完時 status 會是
     // "incomplete"，output_text 常常只剩半句話。這種殘缺翻譯不能直接回給使用者，當失敗讓上層 fallback。
     if (body.status === "incomplete") {
+      const reason = body.incomplete_details?.reason ?? "unknown"
       safeLog({
         type: "openai_truncated_response",
-        detail: options.logLabel
-          ? `${options.logLabel}:${body.incomplete_details?.reason ?? "unknown"}`
-          : body.incomplete_details?.reason
+        detail: options.logLabel ? `${options.logLabel}:${reason}` : reason
       })
       options.onFailure?.("truncated")
       return null

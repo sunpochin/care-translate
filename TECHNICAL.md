@@ -39,10 +39,10 @@ LINE Reply API remains the right default for caregiver conversation flow because
 - [x] Run an hourly translation canary against the real APIs (cron trigger → `src/ops/canary.ts`) so an
       outage is detected before the caregiver hits it. Mocked tests cannot catch model deprecation,
       expired keys or API changes; only a real call can.
-      **⚠️ Currently disabled in production** (`CANARY_ENABLED=false` in `wrangler.jsonc`) due to false
-      positives — see the note in 「翻譯金絲雀」below and Issue #106.
-      While disabled, a real translation outage will **not** page anyone; only the LINE reports from
-      caregivers themselves would surface it.
+      False-positive fatigue root causes have been fixed (in-run backoff retry, transient vs permanent/output
+      classification, KV-backed cross-run consecutive failure threshold via `CANARY_FAILURE_THRESHOLD`).
+      Because `wrangler.jsonc` is gitignored, operators must follow the re-enable checklist in
+      「翻譯金絲雀」below to flip `CANARY_ENABLED=true` in production.
 - [x] Add local exact-match translations for common caregiver phrases.
 - [x] Expand local short courtesy phrase translations such as `Baik`, `Terima kasih`, `terimakasih`, `好的`, `謝謝`, and `不客氣`.
 - [x] Reject LINE audio messages longer than 60 seconds before fetching content or calling Gemini.
@@ -257,12 +257,10 @@ fallback 的第二家拿到同一個 512 必然一起爆 → chain 用盡 → �
 
 ### 翻譯金絲雀：主動偵測，不要等看護發現
 
-> **⚠️ 目前正式環境已暫時關閉（`CANARY_ENABLED=false`，見 `wrangler.jsonc`）**：因為誤報太吵，先用
-> `src/config/env.ts` 的 `CANARY_ENABLED` 開關整個跳過執行（不打真實 API、不碰 KV、不推播告警）。
-> cron 觸發本身沒有關掉，`runTranslationCanary` 一進來就直接 return。**這代表關閉期間，下面描述的
-> 主動偵測完全不會運作**——翻譯真的全面壞掉的話，不會有任何告警，只能靠看護自己在 LINE 上發現，
-> 等於回到 2026-09-19 事故當時的狀態。認真修好誤報原因、重新打開開關，見
-> Issue #106。
+> **誤報疲勞已修復；重新啟用須手動調整未進版控的 `wrangler.jsonc`**：先前因誤報太吵而加上
+> `CANARY_ENABLED=false` 止吵（Issue #106）。現在已完成退避重試、瞬斷／持續異常分流與 KV 連續失敗門檻；
+> 公開範例 `wrangler.jsonc.example` 仍預設 `"CANARY_ENABLED": "false"` 以免未設定告警收件人的新環境誤報。
+> 正式環境要安全重開，請依下方「安全重新啟用步驟」操作。
 
 2026-09-19 的事故是使用者自己在 LINE 上發現的。當時所有測試都是綠的——因為 37 個測試檔全部 mock `fetch`，
 它們證明的是程式邏輯，不是「今天 Gemini 還回不回得了話」。這類外部失效（模型下架、key 過期或被停權、
@@ -271,26 +269,45 @@ fallback 的第二家拿到同一個 512 必然一起爆 → chain 用盡 → �
 所以加了一條 cron 觸發的金絲雀（`wrangler.jsonc` 的 `triggers.crons` → `src/index.ts` 的 scheduled
 → `src/ops/canary.ts`）：每小時用一則**虛構**的長照護訊息走真實 provider chain 翻譯一次。
 
-幾個刻意的決定：
+#### 先前誤報疲勞的根因
+
+1. **單輪背靠背重試、零退避**：原本 `for (attempt = 1..2)` 在第 1 次失敗後立即於 0ms 內打第 2 次，容易撞進同一個 429／503 限流或網路瞬斷視窗，兩次一起失敗。
+2. **無跨輪連續失敗計數**：KV 原本只在「已告警」後寫入字串 `"1"` 做去重，沒有記錄尚未達標的連續失敗次數，因此單一小時碰到一次短暫抖動就會直接推播 `🚨 翻譯功能異常`。
+3. **未區分瞬斷與持續／設定錯誤**：`providerRouter` 原本只回傳 `{ ok: false, text: null, providerId: null }`，金絲雀無法分辨暫時性錯誤（429／5xx／逾時／fetch 錯誤）與確定性錯誤（401／403／404／缺 key／`MAX_TOKENS` 截斷），且 KV 讀取異常時也沒有記錄明確 log。
+
+#### 修復設計與幾個刻意的決定
 
 - **金絲雀訊息是長訊息，不是短句**。事故當天短訊息一路都正常，會壞的就是多行、多科別那種；
   用短句當金絲雀等於監控一條不會壞的路。
 - **不只檢查「有回東西」**。譯文要夠長，而且原文的日期與時間（`10/06`、`12:30`）必須出現在譯文裡——
   prompt 本來就要求數字完全比照原文。模型開始亂答、拒答或只回半句時，這些會先不見。
-- **連續兩次失敗才告警**。單次失敗可能只是 429 或逾時，下一輪就好了；連兩次就不是抖動。
-- **告警去重 + 恢復通知**（狀態存在 KV）。故障期間只在「第一次轉壞」時推播，否則一天會收到 24 則同樣的話；
-  恢復時補一則「已恢復」，因為只知道壞了、不知道還在不在壞，等於沒有監控。
+- **單輪退避重試（`CANARY_RETRY_DELAY_MS = 2_000`）**：第 1 次若是暫時性錯誤、不明原因或譯文異常，先等待 2 秒再試第 2 次；若遇到 `401`/`403`/`404`/`400` 或 `no_provider_configured` 等永久設定錯誤則立刻跳出，不浪費額度與時間。
+- **統一透過 `ProviderCallOptions.onFailure` 勾點區分錯誤類型（對齊熔斷器單一契約）**：`src/translate/provider.ts` 提供 `classifyHttpFailureStatus()`，將 HTTP `408` 歸類為 `timeout`、`429` 為 `rate_limit`、`503` 為 `service_unavailable`、`500`/`502`/`504`/`520`/`522`/`524`（及缺漏／非數值狀態）為 `transient_http`，其餘 4xx 歸類為 `api_error`，`MAX_TOKENS`／`incomplete`／空回覆歸類為 `truncated`／`empty`；provider 被熔斷器跳過時由 `providerRouter` 回報 `circuit_open`。金絲雀再將上述類別映射為 `transient`（含 `circuit_open` 與 `transient_http`，不會誤判 500/502/504 為永久錯誤）、`permanent`（`api_error`／`not_configured`）或 `output_invalid`（`truncated`／`empty`）；熔斷器本身維持僅對 `timeout`／`rate_limit`／`service_unavailable` 跳脫。
+  - **`transient`／`unknown`**：必須跨輪連續失敗達 `CANARY_FAILURE_THRESHOLD`（預設 `2`，即連續兩小時）才告警；混合了暫時性或不明錯誤時也保守套用跨輪門檻，避免備援設定失效在主 provider 偶發 429 時誤爆。
+  - **`permanent`（含 `no_provider_configured`）與 `output_invalid`（單輪兩次皆截斷／缺關鍵數字／空譯文）**：不需多等一小時，當輪即推播告警，維持對 2026-09-19 型態事故與金鑰失效的即時偵測。
+- **KV 狀態 JSON 與向下相容（key: `canary:text_translation_failing`）**：儲存 `{ version: 1, consecutiveFailures, alerted, lastReason, lastKind, updatedAt }`（TTL 24 小時）。
+  - 向下相容舊版字串 `"1"`（視為 `alerted: true`），升級當下不會對進行中的故障重複轟炸。
+  - 只有 `alerted === true` 後恢復成功才送「已恢復」通知；僅累計 1 次被壓下的暫時性失敗恢復時只安靜清除 KV，不送假恢復通知。
+  - 已處於 `alerted: true` 期間**刻意不重寫 KV**，讓原本 24 小時 TTL 自然倒數，確保長期故障每天仍會再提醒一次。
+  - 降級處理：KV 未綁定或 `get()` 拋錯時記錄 `canary_state_read_failed` 並 fail-loud 告警；JSON 損毀時記錄 `canary_state_parse_failed` 並於後續輪次自動覆寫清除；`put()`／`delete()` 拋錯時記錄 `canary_state_write_failed` 且不讓排程崩潰。
+- **告警「送不出去」不等於「已通知」**（Codex review on #84）。`sendAlert()` 會回報是否真的送達，
+  金絲雀只有在**確認送達之後**才把 `alerted` 記成 `true`；推播失敗時仍會保留 `consecutiveFailures` 並維持 `alerted: false`，
+  記 `canary_alert_delivery_failed`，下一輪（一小時後）會立即重試推播而不必重新累計門檻。恢復通知失敗時同樣記錄 `canary_recovery_delivery_failed`，但仍清除故障狀態以免漏報下一次新事故。
 - **金絲雀會關掉 router 的 chain-exhausted 告警**（`alertOnExhausted: false`）。它本來就在探測有沒有壞，
-  兩者都發的話一次故障會推播三則，把真正要看的那則洗掉。
+  兩者都發的話一次故障會推播多則，把真正要看的那則洗掉。
 - **完全不碰看護那條路徑**：不經過 LINE webhook、不呼叫 reply、不帶 tenantId 所以不扣任何人的量。
 - **只在正式環境跑**。staging 明確設成 `"crons": []`——要守的是看護實際在用的環境，
   staging 一起跑只會讓 API 成本與告警都變兩倍。
 
-**告警「送不出去」不等於「已通知」**（Codex review on #84）。`sendAlert()` 會回報是否真的送達，
-金絲雀只有在**確認送達之後**才把去重狀態寫進 KV。舊寫法是無條件寫入，於是推播失敗時去重會把接下來
-24 小時的每一次告警都擋掉——偵測到了卻沒有人知道，比沒有監控更糟。這不是假設性的邊角：
-LINE access token 過期時，翻譯與告警推播會「一起」失敗，而那正是最需要通知你的時刻。
-送不出去時會記 `canary_alert_delivery_failed`，並維持未告警狀態，下一輪（一小時後）自動重試。
+#### 安全重新啟用 `CANARY_ENABLED=true` 步驟
+
+因為 `wrangler.jsonc` 不進版控（`.gitignore`），部署後請依序執行：
+
+1. **確認告警收件人已設定**：在正式環境 Worker secrets 中確認已有 `ALERT_LINE_USER_ID`（否則 log 會出現 `canary_alert_channel_unconfigured` 且無人會收到通知）。
+2. **確認 `BOT_KV` 綁定正常**：確認 `wrangler.jsonc` 的 `kv_namespaces` 指向正式環境獨立的 `BOT_KV` ID（未綁定時會失去跨輪去重與連續失敗計數，變成 fail-loud）。
+3. **部署新版程式碼並視需要調整門檻**：在未進版控的 `wrangler.jsonc` 的 `vars` 確認 `"CANARY_FAILURE_THRESHOLD": "2"`（若仍遇到跨小時限流抖動，可調為 `"3"`）。
+4. **開啟總開關並部署**：將未進版控的 `wrangler.jsonc`（或 CI secret／dashboard vars）中 `"CANARY_ENABLED"` 改為 `"true"` 後部署。
+5. **觀察前幾次排程 log**：透過 `wrangler tail` 確認每小時出現 `canary_start` → `canary_pass`（或遇瞬斷時出現 `canary_failure_suppressed` 而未誤推播）；若需要緊急止吵，可隨時改回 `"false"` 部署靜音。
 
 ⚠️ **金絲雀依賴 `ALERT_LINE_USER_ID`**。`sendAlert()` 第一行就是沒設就 return，所以這個 secret 沒設的話，
 金絲雀偵測得再準也通知不到任何人，等於沒裝。它目前不在 `wrangler.jsonc` 的必填 secret 清單裡

@@ -169,6 +169,7 @@ describe("geminiProvider", () => {
         onFailure
       })
     ).resolves.toBeNull()
-    expect(onFailure).toHaveBeenCalledWith("api_error")
+    // 500 屬於暫時性上游錯誤，統一映射為 transient_http，避免金絲雀誤判為永久設定錯誤。
+    expect(onFailure).toHaveBeenCalledWith("transient_http")
   })
 })

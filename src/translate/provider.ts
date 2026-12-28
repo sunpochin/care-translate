@@ -15,6 +15,11 @@ export type TranslationTask = "text" | "audio" | "photo"
 // google_translate 目前僅供基準對照（caregiverTone: false、未進入正式 TASK_PROVIDER_ORDER）。
 export type TranslationProviderId = "gemini" | "openai" | "google_translate"
 
+// 408 與 500/502/504/520/522/524 多屬上游逾時或暫時性錯誤，集中定義於此避免各 client 口徑漂移。
+// 註：熔斷器仍只對 timeout／rate_limit／service_unavailable（503）跳脫；transient_http 保留給金絲雀將
+// 500/502/504/520/522/524 視作暫時性故障而不誤判為永久設定錯誤。
+const TRANSIENT_HTTP_STATUSES: ReadonlySet<number> = new Set([500, 502, 504, 520, 522, 524])
+
 export interface InlineMedia {
   mimeType: string
   base64Data: string
@@ -59,17 +64,24 @@ export interface ProviderCapabilities {
   caregiverTone: boolean
 }
 
-// 失敗原因只用固定枚舉標籤，不含原始訊息或外部錯誤細節，供熔斷器判斷與安全 log 使用。
+// 失敗原因只用固定枚舉標籤，不含原始訊息或外部錯誤細節，供熔斷器與金絲雀判斷及安全 log 使用。
 export type ProviderFailureKind =
   | "timeout"
   | "rate_limit"
   | "service_unavailable"
+  | "transient_http"
   | "api_error"
   | "fetch_error"
   | "truncated"
   | "empty"
   | "not_configured"
+  | "circuit_open"
   | "thrown"
+
+export interface ProviderFailure {
+  providerId: TranslationProviderId
+  kind?: ProviderFailureKind
+}
 
 export interface ProviderCallOptions {
   // 維持 adapter 回傳 string | null 不破壞既有契約，改由 per-call callback 把失敗原因帶回 router，
@@ -78,8 +90,12 @@ export interface ProviderCallOptions {
 }
 
 export const classifyHttpFailureStatus = (status: number | undefined): ProviderFailureKind => {
+  // status 缺漏（例如簡化 mock）時視同暫時性 HTTP 錯誤，避免誤判成設定失效而立即推播告警。
+  if (status === undefined || !Number.isFinite(status)) return "transient_http"
+  if (status === 408) return "timeout"
   if (status === 429) return "rate_limit"
   if (status === 503) return "service_unavailable"
+  if (TRANSIENT_HTTP_STATUSES.has(status)) return "transient_http"
   return "api_error"
 }
 

@@ -114,7 +114,21 @@ describe("callOpenAI", () => {
     await expect(callOpenAI("prompt", "fake-key", undefined, { onFailure })).resolves.toBeNull()
     expect(onFailure).toHaveBeenLastCalledWith("service_unavailable")
 
+    // 確認 500/502/504/520/522/524 維持 transient_http（408 為 timeout），不會被誤判成永久設定錯誤。
+    for (const status of [500, 502, 504, 520, 522, 524]) {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status }))
+      await expect(callOpenAI("prompt", "fake-key", undefined, { onFailure })).resolves.toBeNull()
+      expect(onFailure).toHaveBeenLastCalledWith("transient_http")
+    }
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 408 }))
+    await expect(callOpenAI("prompt", "fake-key", undefined, { onFailure })).resolves.toBeNull()
+    expect(onFailure).toHaveBeenLastCalledWith("timeout")
+
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 400 }))
+    await expect(callOpenAI("prompt", "fake-key", undefined, { onFailure })).resolves.toBeNull()
+    expect(onFailure).toHaveBeenLastCalledWith("api_error")
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 401 }))
     await expect(callOpenAI("prompt", "fake-key", undefined, { onFailure })).resolves.toBeNull()
     expect(onFailure).toHaveBeenLastCalledWith("api_error")
 
