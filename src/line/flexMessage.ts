@@ -1,12 +1,44 @@
-// 檔案用途：組裝用量、訂閱、說明、加值與管理者後台統計的 LINE Flex Message 卡片，所有使用者可見文字皆中印雙語並列。
+// 檔案用途：組裝用量、訂閱、說明、加值、管理者後台統計與藥袋／回診單照片辨識的 LINE Flex Message 卡片，所有使用者可見文字皆中印雙語並列。
 // 所在層：src/line，純資料組裝（Record<string, unknown> 泡泡結構），不呼叫任何外部 API。
-// 主要關聯：被 src/webhook/textCommands.ts 呼叫組卡片，資料分別來自 src/auth/quota.ts、src/db/ledger.ts、src/db/products.ts、src/db/adminStats.ts，加值卡片的月上限數字來自 src/billing/topUpCap.ts。
+// 主要關聯：被 src/webhook/textCommands.ts 與 src/webhook/photoHandler.ts 呼叫，資料分別來自 src/auth/quota.ts、src/db/ledger.ts、src/db/products.ts、src/db/adminStats.ts、src/billing/topUpCap.ts、src/translate/photoGuard.ts 與 src/translate/safetyGuard.ts。
 
 import { DAILY_LIMIT_UNITS, FREE_MONTHLY_LIMIT_UNITS, type QuotaCheckResult } from "../auth/quota"
 import type { RecentUsageEvent } from "../db/ledger"
 import type { PrepaidProduct } from "../db/products"
 import { type AdminStats, maskTenantId, tenantKindLabel } from "../db/adminStats"
 import { MONTHLY_TOP_UP_CAP_TWD } from "../billing/topUpCap"
+import {
+  PHOTO_RAW_HEADER,
+  type PhotoNumberMismatchSection,
+  extractMedicationHighlights,
+  extractPhotoSections,
+  isUnclearPhotoResult
+} from "../translate/photoGuard"
+import { URGENT_WARNING } from "../translate/safetyGuard"
+
+// LINE Flex 欄位安全上限：寧可提早退回純文字保留完整藥袋內容，也不要截斷關鍵劑量或觸發 API 400。
+export const PHOTO_FLEX_MAX_ALT_TEXT_LENGTH = 400
+export const PHOTO_FLEX_MAX_SECTION_LENGTH = 1500
+export const PHOTO_FLEX_MAX_TOTAL_TEXT_LENGTH = 2500
+// LINE 單則 Flex bubble 官方上限為 30 KB，保守壓在 20,000 UTF-8 bytes 留足外層 JSON 餘裕。
+export const PHOTO_FLEX_MAX_PAYLOAD_BYTES = 20_000
+
+export interface PhotoFlexMessage {
+  altText: string
+  contents: Record<string, unknown>
+}
+
+export interface BuildPhotoFlexOptions {
+  // Gemini 原始輸出，用來判斷模糊重拍提示，避免把「無法辨識」包成正式卡片。
+  rawText: string
+  // 經 applyPhotoGuard 處理後的文字，確保摘要數字不一致時不會把舊數字印在卡片上。
+  guardedText: string
+  numberMismatch?: boolean
+  mismatchedSections?: PhotoNumberMismatchSection[]
+  // 危險訊號必須依模型原始辨識文字判斷後再傳入。
+  hasDangerSignal?: boolean
+  emergencyContact?: string
+}
 
 const MESSAGE_TYPE_LABEL: Record<RecentUsageEvent["messageType"], string> = {
   text: "文字 / Teks",
@@ -722,4 +754,388 @@ export const buildAdminStatsFlexContainer = (
       ]
     }
   }
+}
+
+// 以 UTF-16 code unit 計數（符合 LINE API altText 400 上限），並逐 Unicode code point 累加避免切壞 emoji surrogate pair。
+const truncateByUtf16Length = (text: string, maxLength: number): string => {
+  if (text.length <= maxLength) return text
+  if (maxLength <= 0) return ""
+  const budget = maxLength - 1
+  let result = ""
+  for (const ch of text) {
+    if (result.length + ch.length > budget) break
+    result += ch
+  }
+  return `${result}…`
+}
+
+const isNoConfirmationNeeded = (confirmText: string): boolean => {
+  const normalized = confirmText.replace(/[。.\s]/g, "")
+  return normalized === "無" || normalized === "沒有" || normalized === "無疑慮"
+}
+
+const buildPhotoAltText = (options: {
+  summary: string
+  hasDangerSignal: boolean
+  numberMismatch: boolean
+  needsConfirmation: boolean
+}): string => {
+  const prefix = options.hasDangerSignal
+    ? "🚨 緊急提醒｜"
+    : options.numberMismatch
+      ? "⚠️ 數字需確認｜"
+      : options.needsConfirmation
+        ? "⚠️ 需確認｜"
+        : ""
+  const base = `${prefix}藥袋／文件辨識結果 / Hasil Baca Obat`
+  if (options.numberMismatch) {
+    return truncateByUtf16Length(base, PHOTO_FLEX_MAX_ALT_TEXT_LENGTH)
+  }
+  const singleLineSummary = options.summary.replace(/\s+/g, " ").trim()
+  const combined = singleLineSummary ? `${base}：${singleLineSummary}` : base
+  return truncateByUtf16Length(combined, PHOTO_FLEX_MAX_ALT_TEXT_LENGTH)
+}
+
+const buildNumberMismatchHighlightText = (
+  mismatchedSections?: PhotoNumberMismatchSection[]
+): string => {
+  const hasSummary = mismatchedSections?.includes("summary") ?? false
+  const hasTranslation = mismatchedSections?.includes("translation") ?? false
+  if (hasSummary && hasTranslation) {
+    return "⚠️ 中文摘要與印尼文翻譯的數字與辨識原文不一致，請直接核對下方辨識原文並向藥師確認。\nAngka pada ringkasan dan terjemahan bahasa Indonesia tidak cocok dengan teks asli; harap cek teks asli dan konfirmasi ke apoteker."
+  }
+  if (hasTranslation) {
+    return "⚠️ 印尼文翻譯的數字與辨識原文不一致，請直接核對下方辨識原文並向藥師確認。\nAngka pada terjemahan bahasa Indonesia tidak cocok dengan teks asli; harap cek teks asli dan konfirmasi ke apoteker."
+  }
+  return "⚠️ 中文摘要數字與辨識原文不一致，請直接核對下方辨識原文並向藥師確認。\nAngka ringkasan tidak cocok dengan teks asli; harap cek teks asli dan konfirmasi ke apoteker."
+}
+
+const buildPhotoSectionBox = (options: {
+  backgroundColor: string
+  borderColor: string
+  borderWidth?: string
+  paddingAll?: string
+  title: string
+  titleColor: string
+  titleSize?: string
+  children: Array<Record<string, unknown>>
+}): Record<string, unknown> => ({
+  type: "box",
+  layout: "vertical",
+  backgroundColor: options.backgroundColor,
+  borderColor: options.borderColor,
+  borderWidth: options.borderWidth ?? "1px",
+  cornerRadius: "md",
+  paddingAll: options.paddingAll ?? "md",
+  spacing: "xs",
+  contents: [
+    {
+      type: "text",
+      text: options.title,
+      weight: "bold",
+      size: options.titleSize ?? "sm",
+      color: options.titleColor,
+      wrap: true
+    },
+    ...options.children
+  ]
+})
+
+// 建立藥袋／回診單高對比、大字體重點分區 Flex Message。
+// 若無法解析完整四段、判定為模糊重拍提示、或任何文字／payload 超過安全上限，回傳 null 讓呼叫端退回純文字。
+export const buildPhotoRecognitionFlexMessage = (
+  options: BuildPhotoFlexOptions
+): PhotoFlexMessage | null => {
+  // 僅在 Flex 組裝層擋掉「辨識原文：」前的非空白 preamble，退回純文字保留完整內容，
+  // 刻意不改動 extractPhotoSections，避免影響既有扣量／缺段判斷邏輯。
+  const rawHeaderIndex = options.guardedText.indexOf(PHOTO_RAW_HEADER)
+  if (rawHeaderIndex > 0 && options.guardedText.slice(0, rawHeaderIndex).trim().length > 0) {
+    return null
+  }
+  const sections = extractPhotoSections(options.guardedText)
+  if (!sections) return null
+  if (isUnclearPhotoResult(sections, options.rawText)) return null
+
+  const sectionValues = [
+    sections.辨識原文,
+    sections.印尼文翻譯,
+    sections.中文摘要,
+    sections.需要確認的地方
+  ]
+  if (sectionValues.some((value) => value.length > PHOTO_FLEX_MAX_SECTION_LENGTH)) return null
+
+  const totalLength = sectionValues.reduce((sum, value) => sum + value.length, 0)
+  if (totalLength > PHOTO_FLEX_MAX_TOTAL_TEXT_LENGTH) return null
+
+  const numberMismatch = Boolean(options.numberMismatch)
+  const hasDangerSignal = Boolean(options.hasDangerSignal)
+  const needsConfirmation = numberMismatch || !isNoConfirmationNeeded(sections.需要確認的地方)
+  const highlights = extractMedicationHighlights(sections, { numberMismatch })
+
+  const headerColor = hasDangerSignal
+    ? "#B71C1C"
+    : numberMismatch
+      ? "#C62828"
+      : needsConfirmation
+        ? "#E65100"
+        : "#0D47A1"
+  const subtitleColor = hasDangerSignal || numberMismatch ? "#FFEBEE" : "#E3F2FD"
+
+  const bodyContents: Array<Record<string, unknown>> = []
+
+  // 緊急安全警告必須置頂並採高對比紅框，避免看護先讀完其他區塊才注意到危機訊號。
+  if (hasDangerSignal) {
+    const contactText = options.emergencyContact?.trim()
+    bodyContents.push(
+      buildPhotoSectionBox({
+        backgroundColor: "#FFEBEE",
+        borderColor: "#C62828",
+        borderWidth: "2px",
+        paddingAll: "lg",
+        title: "🚨 緊急提醒 / Peringatan Darurat",
+        titleColor: "#B71C1C",
+        titleSize: "md",
+        children: [
+          {
+            type: "text",
+            text: URGENT_WARNING,
+            size: "md",
+            weight: "bold",
+            color: "#7F0000",
+            wrap: true
+          },
+          ...(contactText
+            ? [
+                {
+                  type: "text",
+                  text: `若情況緊急請撥打：${contactText}`,
+                  size: "md",
+                  weight: "bold",
+                  color: "#B71C1C",
+                  wrap: true
+                }
+              ]
+            : [])
+        ]
+      })
+    )
+  }
+
+  // 把印尼文看護閱讀區放在一般內容第一位，採高對比藍底與大字體方便現場立即閱讀。
+  bodyContents.push(
+    buildPhotoSectionBox({
+      backgroundColor: "#E3F2FD",
+      borderColor: "#1565C0",
+      paddingAll: "lg",
+      title: "🇮🇩 Bahasa Indonesia (Untuk Perawat) ・ 印尼文翻譯",
+      titleColor: "#0D47A1",
+      children: [
+        {
+          type: "text",
+          text: sections.印尼文翻譯,
+          size: "md",
+          color: "#111111",
+          wrap: true
+        }
+      ]
+    })
+  )
+
+  if (numberMismatch || highlights.timingTags.length > 0 || highlights.dosageLines.length > 0) {
+    const highlightChildren: Array<Record<string, unknown>> = []
+    if (numberMismatch) {
+      highlightChildren.push({
+        type: "text",
+        text: buildNumberMismatchHighlightText(options.mismatchedSections),
+        size: "sm",
+        weight: "bold",
+        color: "#BF360C",
+        wrap: true
+      })
+    }
+    if (highlights.timingTags.length > 0) {
+      highlightChildren.push({
+        type: "text",
+        text: highlights.timingTags.map((tag) => `• ${tag}`).join("\n"),
+        size: "md",
+        weight: "bold",
+        color: numberMismatch ? "#4E342E" : "#1B5E20",
+        wrap: true
+      })
+    }
+    if (highlights.dosageLines.length > 0) {
+      highlightChildren.push({
+        type: "text",
+        text: highlights.dosageLines.join("\n"),
+        size: "md",
+        color: "#111111",
+        wrap: true,
+        margin: highlights.timingTags.length > 0 ? "sm" : "none"
+      })
+      highlightChildren.push({
+        type: "text",
+        text: highlights.dosageTruncated
+          ? "還有其他劑量項目，請見下方辨識原文 / Item lain lihat teks asli di bawah."
+          : "依辨識原文節錄，請仍核對藥袋實體 / Kutipan teks asli, cek kemasan obat.",
+        size: "xs",
+        color: "#555555",
+        wrap: true
+      })
+    }
+
+    bodyContents.push(
+      buildPhotoSectionBox({
+        backgroundColor: numberMismatch ? "#FFF8E1" : "#E8F5E9",
+        borderColor: numberMismatch ? "#E65100" : "#2E7D32",
+        borderWidth: numberMismatch ? "2px" : "1px",
+        paddingAll: "md",
+        title: "⏰ 服藥劑量／時間重點・Dosis & Waktu Minum",
+        titleColor: numberMismatch ? "#BF360C" : "#1B5E20",
+        children: highlightChildren
+      })
+    )
+  }
+
+  bodyContents.push(
+    buildPhotoSectionBox({
+      backgroundColor: "#F5F5F5",
+      borderColor: "#BDBDBD",
+      title: "📌 中文摘要（家屬閱讀）",
+      titleColor: "#212121",
+      children: [
+        {
+          type: "text",
+          text: sections.中文摘要,
+          size: "md",
+          color: "#111111",
+          wrap: true
+        }
+      ]
+    })
+  )
+
+  if (needsConfirmation) {
+    bodyContents.push(
+      buildPhotoSectionBox({
+        backgroundColor: "#FFF3E0",
+        borderColor: "#E65100",
+        borderWidth: "2px",
+        title: "⚠️ 需向家屬／藥師確認 / Perlu Konfirmasi",
+        titleColor: "#BF360C",
+        titleSize: "md",
+        children: [
+          {
+            type: "text",
+            text: sections.需要確認的地方,
+            size: "md",
+            weight: "bold",
+            color: "#111111",
+            wrap: true
+          }
+        ]
+      })
+    )
+  } else {
+    bodyContents.push({
+      type: "box",
+      layout: "vertical",
+      backgroundColor: "#FAFAFA",
+      borderColor: "#C8E6C9",
+      borderWidth: "1px",
+      cornerRadius: "md",
+      paddingAll: "sm",
+      contents: [
+        {
+          type: "text",
+          text: "✅ 需要確認的地方：無 / Tidak ada yang perlu dikonfirmasi",
+          size: "sm",
+          color: "#2E7D32",
+          wrap: true
+        }
+      ]
+    })
+  }
+
+  bodyContents.push(
+    buildPhotoSectionBox({
+      backgroundColor: "#FFFFFF",
+      borderColor: "#E0E0E0",
+      title: "📝 辨識原文 / Teks Asli",
+      titleColor: "#424242",
+      children: [
+        {
+          type: "text",
+          text: sections.辨識原文,
+          size: "sm",
+          color: "#212121",
+          wrap: true
+        }
+      ]
+    })
+  )
+
+  const contents: Record<string, unknown> = {
+    type: "bubble",
+    size: "giga",
+    header: {
+      type: "box",
+      layout: "vertical",
+      backgroundColor: headerColor,
+      paddingAll: "lg",
+      spacing: "xs",
+      contents: [
+        {
+          type: "text",
+          text: "📋 藥袋／文件辨識結果",
+          weight: "bold",
+          size: "xl",
+          color: "#FFFFFF",
+          wrap: true
+        },
+        {
+          type: "text",
+          text: "Hasil Baca Obat / Dokumen",
+          size: "sm",
+          color: subtitleColor,
+          wrap: true
+        }
+      ]
+    },
+    body: {
+      type: "box",
+      layout: "vertical",
+      spacing: "md",
+      paddingAll: "lg",
+      contents: bodyContents
+    },
+    footer: {
+      type: "box",
+      layout: "vertical",
+      backgroundColor: "#FAFAFA",
+      paddingAll: "md",
+      contents: [
+        {
+          type: "text",
+          text: "請以藥袋實體與醫師／藥師指示為準。\nHarap tetap mengacu pada kemasan obat dan petunjuk dokter/apoteker.",
+          size: "xs",
+          color: "#555555",
+          wrap: true
+        }
+      ]
+    }
+  }
+
+  const altText = buildPhotoAltText({
+    summary: sections.中文摘要,
+    hasDangerSignal,
+    numberMismatch,
+    needsConfirmation
+  })
+
+  const payloadBytes = new TextEncoder().encode(
+    JSON.stringify({ type: "flex", altText, contents })
+  ).byteLength
+  if (payloadBytes > PHOTO_FLEX_MAX_PAYLOAD_BYTES) return null
+
+  return { altText, contents }
 }

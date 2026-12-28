@@ -3,7 +3,13 @@
 // 主要關聯：四段標題字串取自 src/gemini/prompt.ts 的 PHOTO_INSTRUCTION，與 test/webhook/photoHandler.test.ts 互補。
 
 import { describe, expect, it } from "vitest"
-import { applyPhotoGuard } from "../../src/translate/photoGuard"
+import {
+  PHOTO_UNCLEAR_PROMPT_HINT,
+  applyPhotoGuard,
+  extractMedicationHighlights,
+  extractPhotoSections,
+  isUnclearPhotoResult
+} from "../../src/translate/photoGuard"
 
 const FALLBACK = "抱歉，無法辨識這張照片。"
 
@@ -1161,5 +1167,187 @@ describe("photoGuard（Issue #72）", () => {
         `${src} bad`
       ).toBe("number_mismatch")
     }
+  })
+})
+
+describe("extractPhotoSections / isUnclearPhotoResult / extractMedicationHighlights", () => {
+  it("完整輸出含模糊重拍提示或純無法辨識原文時應視為模糊照片", () => {
+    const withHint = buildText(
+      "無法辨識",
+      "Foto buram",
+      "照片無法辨識",
+      `請重拍。\n${PHOTO_UNCLEAR_PROMPT_HINT}`
+    )
+    const sections = extractPhotoSections(withHint)
+    expect(sections).not.toBeNull()
+    expect(isUnclearPhotoResult(sections!, withHint)).toBe(true)
+
+    const partialUnclear = buildText(
+      "普拿疼 500mg\n無法辨識有效日期",
+      "Panadol 500mg",
+      "普拿疼 500mg",
+      "有效日期模糊"
+    )
+    const partialSections = extractPhotoSections(partialUnclear)
+    expect(partialSections).not.toBeNull()
+    expect(isUnclearPhotoResult(partialSections!, partialUnclear)).toBe(false)
+  })
+
+  it("應抽取飯前／飯後／早中晚時段標籤與原文劑量節錄，並對早中晚去重", () => {
+    const text = buildText(
+      "血壓藥 5mg\n早中晚各 1 顆，飯後服用\n胃藥 20mg\n飯前 30 分鐘，每次 1 包",
+      "Obat tekanan darah 5mg, pagi siang malam sesudah makan. Obat lambung 20mg, sebelum makan.",
+      "兩種藥，飯前與飯後分開服用",
+      "無"
+    )
+    const sections = extractPhotoSections(text)!
+    const highlights = extractMedicationHighlights(sections)
+
+    expect(highlights.timingTags).toContain("飯前 / Sebelum makan")
+    expect(highlights.timingTags).toContain("飯後 / Sesudah makan")
+    expect(highlights.timingTags).toContain("早中晚 / Pagi・Siang・Malam")
+    expect(highlights.timingTags).not.toContain("三餐 / Pagi・Siang・Malam")
+    expect(highlights.dosageLines).toContain("血壓藥 5mg")
+    expect(highlights.dosageLines).toContain("早中晚各 1 顆，飯後服用")
+    expect(highlights.dosageLines).toContain("胃藥 20mg")
+    expect(highlights.dosageLines).toContain("飯前 30 分鐘，每次 1 包")
+    expect(highlights.dosageTruncated).toBe(false)
+  })
+
+  it("否定語境（含子句層級中印非緊鄰句型、逗號列舉否定延續與高頻醫療否定詞）不應抽成正向時段標籤", () => {
+    const text = buildText(
+      "不可空腹，請飯後服用，睡前不要吃。\n睡前請勿服用。請勿於飯前，空腹服用。",
+      "Jangan perut kosong. Minum sesudah makan, jangan minum sebelum tidur. Jangan diminum sebelum makan, perut kosong atau sebelum tidur. Jangan makan sebelum tidur.",
+      "飯後服用",
+      "無"
+    )
+    const sections = extractPhotoSections(text)!
+    const highlights = extractMedicationHighlights(sections)
+
+    expect(highlights.timingTags).toContain("飯後 / Sesudah makan")
+    expect(highlights.timingTags).not.toContain("空腹 / Perut kosong")
+    expect(highlights.timingTags).not.toContain("飯前 / Sebelum makan")
+    expect(highlights.timingTags).not.toContain("睡前 / Sebelum tidur")
+
+    const medicalNegText = buildText(
+      "不宜睡前服用。不准空腹服用。睡前停用。",
+      "Tidak dianjurkan sebelum makan. Bukan sebelum makan, tetapi sesudah makan. Harus dihindari saat perut kosong. Janganlah diminum sebelum tidur. Gak boleh sebelum tidur.",
+      "飯後服用",
+      "無"
+    )
+    const medicalNegHighlights = extractMedicationHighlights(extractPhotoSections(medicalNegText)!)
+    expect(medicalNegHighlights.timingTags).toContain("飯後 / Sesudah makan")
+    expect(medicalNegHighlights.timingTags).not.toContain("睡前 / Sebelum tidur")
+    expect(medicalNegHighlights.timingTags).not.toContain("空腹 / Perut kosong")
+    expect(medicalNegHighlights.timingTags).not.toContain("飯前 / Sebelum makan")
+
+    const compositeNegText = buildText(
+      "早中晚飯後，但不要在晚上吃",
+      "Sesudah makan pagi siang malam, tetapi jangan minum malam hari",
+      "飯後服用",
+      "無"
+    )
+    const compositeNegHighlights = extractMedicationHighlights(
+      extractPhotoSections(compositeNegText)!
+    )
+    expect(compositeNegHighlights.timingTags).toContain("飯後 / Sesudah makan")
+    expect(compositeNegHighlights.timingTags).not.toContain("早中晚 / Pagi・Siang・Malam")
+    expect(compositeNegHighlights.timingTags).not.toContain("晚上 / Malam")
+
+    // 早中晚因中午被否定而抑制時，不應連帶隱藏合法的「早晚」標籤。
+    const partialCompositeText = buildText(
+      "早中晚各一顆，但中午不要吃，改早晚服用",
+      "Sesudah makan pagi siang malam, tetapi jangan siang. Pagi dan malam saja.",
+      "早晚服用",
+      "無"
+    )
+    const partialCompositeHighlights = extractMedicationHighlights(
+      extractPhotoSections(partialCompositeText)!
+    )
+    expect(partialCompositeHighlights.timingTags).not.toContain("早中晚 / Pagi・Siang・Malam")
+    expect(partialCompositeHighlights.timingTags).toContain("早晚 / Pagi & Malam")
+
+    // 若印尼文逗號後未帶轉折詞且無句界（jangan siang, pagi dan malam saja），仍採保守抑制。
+    const ambiguousCompositeHighlights = extractMedicationHighlights(
+      extractPhotoSections(
+        buildText(
+          "早中晚各一顆，但中午不要吃，改早晚服用",
+          "Sesudah makan pagi siang malam, jangan siang, pagi dan malam saja",
+          "早晚服用",
+          "無"
+        )
+      )!
+    )
+    expect(ambiguousCompositeHighlights.timingTags).not.toContain("早中晚 / Pagi・Siang・Malam")
+    expect(ambiguousCompositeHighlights.timingTags).not.toContain("早晚 / Pagi & Malam")
+
+    // 縮寫句點、條列編號、刪節號與小數不可提前切斷否定作用域。
+    const dotAbbrevCases: Array<[string, string]> = [
+      ["", "Jangan diminum s.d. sebelum tidur"],
+      ["", "Jangan diminum 1 tab. sebelum tidur"],
+      ["", "Jangan diminum 0.5 tab. sebelum tidur"],
+      ["", "Jangan diminum 2 cap. sebelum makan"],
+      ["", "Dilarang diminum dlm. keadaan perut kosong"],
+      ["", "Hindari obat No. 2 sebelum tidur"],
+      ["", "Jangan diminum min. 30 menit sebelum makan"],
+      ["", "Jangan diminum pukul 9 p.m. atau sebelum tidur"],
+      ["", "Jangan diminum 1. sebelum makan, 2. sebelum tidur"],
+      ["", "Jangan diminum ... sebelum makan"],
+      ["", "Jangan diminum 1. tablet sebelum tidur"],
+      ["請勿服用 1. 飯前 2. 空腹", ""],
+      ["請勿服用...睡前", ""]
+    ]
+    for (const [zh, id] of dotAbbrevCases) {
+      const h = extractMedicationHighlights(
+        extractPhotoSections(buildText(zh || "無", id || "Tidak ada", "核對", "無"))!
+      )
+      expect(h.timingTags, `${zh} | ${id}`).toEqual([])
+    }
+
+    // 補充高頻醫療否定詞與轉折後接 tidak（不誤放禁忌綠標）。
+    const extraNegText = buildText(
+      "早上吃，睡前不吃。不是飯前，而是飯後。切忌空腹。中午停吃。不適合晚上服用。無須傍晚服用。",
+      "Jgn diminum sebelum tidur. Harus menghindari perut kosong. Malam tidak diminum. Tdk perlu sebelum tidur. Gak dianjurkan sebelum makan. Pantang perut kosong. Stop sebelum tidur. Jangan sebelum makan, sebaiknya tidak sebelum tidur. Jangan sebelum makan, tapi tidak sebelum tidur.",
+      "飯後服用",
+      "無"
+    )
+    const extraNegHighlights = extractMedicationHighlights(extractPhotoSections(extraNegText)!)
+    expect(extraNegHighlights.timingTags).toContain("飯後 / Sesudah makan")
+    expect(extraNegHighlights.timingTags).not.toContain("睡前 / Sebelum tidur")
+    expect(extraNegHighlights.timingTags).not.toContain("飯前 / Sebelum makan")
+    expect(extraNegHighlights.timingTags).not.toContain("空腹 / Perut kosong")
+    expect(extraNegHighlights.timingTags).not.toContain("中午 / Siang")
+    expect(extraNegHighlights.timingTags).not.toContain("晚上 / Malam")
+    expect(extraNegHighlights.timingTags).not.toContain("傍晚 / Sore")
+
+    const normalText = buildText(
+      "特別注意：科別：心臟內科，別名：止痛藥，早晚分別服用。辨別早晚服用。判別早晚症狀，早晚飯後服用。",
+      "Perhatian khusus: minum pagi dan malam secara terpisah",
+      "早晚服用",
+      "無"
+    )
+    const normalHighlights = extractMedicationHighlights(extractPhotoSections(normalText)!)
+    expect(normalHighlights.timingTags).toContain("早晚 / Pagi & Malam")
+    expect(normalHighlights.timingTags).toContain("飯後 / Sesudah makan")
+  })
+
+  it("摘要數字不一致時不應輸出原文劑量片段，避免卡片誤導", () => {
+    const text = buildText("每次 500mg，飯後服用", "500mg sesudah makan", "請核對原文", "無")
+    const sections = extractPhotoSections(text)!
+    const highlights = extractMedicationHighlights(sections, { numberMismatch: true })
+
+    expect(highlights.dosageLines).toEqual([])
+    expect(highlights.dosageTruncated).toBe(false)
+    expect(highlights.timingTags).toContain("飯後 / Sesudah makan")
+  })
+
+  it("劑量行超過 6 行時應截斷並標記 dosageTruncated", () => {
+    const lines = Array.from({ length: 8 }, (_, idx) => `藥品${idx + 1} ${idx + 1}00mg`)
+    const text = buildText(lines.join("\n"), "Obat", "共八種藥", "無")
+    const sections = extractPhotoSections(text)!
+    const highlights = extractMedicationHighlights(sections)
+
+    expect(highlights.dosageLines).toHaveLength(6)
+    expect(highlights.dosageTruncated).toBe(true)
   })
 })

@@ -1,7 +1,7 @@
 // 檔案用途：組裝文字翻譯、語音逐字稿與照片辨識共用的照護語氣規則與任務 prompt。
 // 所在層：src/gemini，雖然位於 gemini 目錄，但文字翻譯 prompt 由 Gemini 與 OpenAI adapter 共用。
 // 主要關聯：被 src/translate/providers/gemini.ts、src/translate/providers/openai.ts 與 scripts/verify-audio.ts 呼叫；
-// 可選上下文型別來自 src/translate/shortContext.ts。
+// 可選上下文型別來自 src/translate/shortContext.ts；PHOTO_INSTRUCTION 的四段標題與模糊重拍提示必須與 src/translate/photoGuard.ts 完全一致。
 
 import type { LanguageMode } from "../translate/languageDetect"
 import type { ShortContextEntry } from "../translate/shortContext"
@@ -46,10 +46,10 @@ const PHOTO_INSTRUCTION = `使用者傳送了一張照片，內容可能是藥�
 （完整列出照片中辨識到的原始文字，保留原本的語言，不要在這一段做翻譯）
 
 印尼文翻譯：
-（把上面辨識到的內容翻成溫暖自然的印尼文，讓看護能看懂）
+（把上面辨識到的內容翻成溫暖自然的印尼文，讓看護能看懂；若有服藥劑量或時間如飯前、飯後、早中晚、睡前，請明確寫出並保留原樣數字）
 
 中文摘要：
-（用簡短中文摘要重點，例如藥名、劑量、服用時間、回診日期時間、地點科別等關鍵資訊，方便家屬快速掌握重點）
+（用簡短中文摘要重點，例如藥名、劑量、服用時間如飯前／飯後／早中晚／睡前、回診日期時間、地點科別等關鍵資訊，方便家屬快速掌握重點）
 
 需要確認的地方：
 （列出任何看不清楚、可能辨識錯誤、或內容模糊不確定的地方；如果整張照片都清楚沒有疑慮，這裡寫「無」）

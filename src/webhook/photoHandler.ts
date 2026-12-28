@@ -1,14 +1,15 @@
 // 檔案用途：處理 LINE 照片事件，負責把 messageId 暫存到 KV、回覆快速回覆按鈕，並在需要時實際辨識照片後回覆與扣量。
 // 所在層：src/webhook，是照片那條流程的完整實作；路由層只負責把事件丟進來。
-// 主要關聯：使用 src/line/contentClient.ts 取檔、src/translate/providerRouter.ts 辨識、src/auth/quota.ts 預檢與 src/billing/metering.ts 扣量。
+// 主要關聯：使用 src/line/contentClient.ts 取檔、src/translate/providerRouter.ts 辨識、src/translate/photoGuard.ts 守門解析、src/line/flexMessage.ts 卡片組裝、src/auth/quota.ts 預檢與 src/billing/metering.ts 扣量。
 
 import type { Env } from "../config/env"
 import type { ParsedImageEvent } from "../line/types"
-import { replyMessage } from "../line/replyClient"
+import { replyFlexMessage, replyMessage } from "../line/replyClient"
+import { buildPhotoRecognitionFlexMessage } from "../line/flexMessage"
 import { fetchPhotoContent } from "../line/contentClient"
 import { runPhotoRecognition } from "../translate/providerRouter"
 import { formatReply } from "../translate/formatter"
-import { appendUrgentWarningIfNeeded } from "../translate/safetyGuard"
+import { appendUrgentWarningIfNeeded, containsDangerSignal } from "../translate/safetyGuard"
 import { applyPhotoGuard } from "../translate/photoGuard"
 import { safeLog } from "../privacy/logGuard"
 import { sendThrottledAlert } from "../ops/alert"
@@ -64,13 +65,55 @@ export const readPhotoAndReply = async (
   const formatted = formatReply(guard?.text ?? recognition.text, PHOTO_UNCLEAR_FALLBACK)
   // 危險訊號偵測必須看模型的原始辨識文字，不能看 guard 換過的版本，
   // 否則結構缺失時即使原文提到緊急狀況，也會因為文字被整段替換而偵測不到。
+  const rawRecognitionText = recognition.text ?? ""
+  const hasDangerSignal = containsDangerSignal(rawRecognitionText)
   const finalReply = appendUrgentWarningIfNeeded(
-    recognition.text ?? "",
+    rawRecognitionText,
     formatted,
     env.EMERGENCY_CONTACT
   )
 
-  const sent = await replyTextWithAlert(replyToken, finalReply, env, "回覆使用者失敗（照片訊息）")
+  const flexMessage =
+    recognition.ok && recognition.text && guard && guard.failureType !== "missing_section"
+      ? buildPhotoRecognitionFlexMessage({
+          rawText: recognition.text,
+          guardedText: guard.text,
+          numberMismatch: guard.failureType === "number_mismatch",
+          mismatchedSections: guard.mismatchedSections,
+          hasDangerSignal,
+          emergencyContact: env.EMERGENCY_CONTACT
+        })
+      : null
+
+  let sent: boolean
+  if (flexMessage) {
+    safeLog({ type: "line_reply_start" })
+    sent = await replyFlexMessage(
+      replyToken,
+      flexMessage.altText,
+      flexMessage.contents,
+      env.LINE_CHANNEL_ACCESS_TOKEN
+    )
+    if (!sent) {
+      // 若 LINE API 拒收 Flex JSON（例如未預期欄位驗證錯誤），立即退回純文字確保使用者一定收到辨識結果。
+      safeLog({ type: "photo_flex_reply_fallback" })
+      sent = await replyMessage(replyToken, finalReply, env.LINE_CHANNEL_ACCESS_TOKEN)
+    }
+    safeLog({ type: "webhook_reply_sent", status: sent ? 200 : 500 })
+    // 與 replyWithAlert.ts 共用固定類別節流鍵，避免 LINE 故障期間每則訊息重複推播燒光額度。
+    if (!sent) {
+      await sendThrottledAlert(
+        "reply-failed:回覆使用者失敗（照片訊息）",
+        "回覆使用者失敗（照片訊息）",
+        env
+      )
+    }
+  } else {
+    if (recognition.ok && guard && guard.failureType !== "missing_section") {
+      safeLog({ type: "photo_flex_fallback", detail: "text_fallback" })
+    }
+    sent = await replyTextWithAlert(replyToken, finalReply, env, "回覆使用者失敗（照片訊息）")
+  }
   if (sent && recognition.ok && (guard?.chargeable ?? true)) {
     // 辨識失敗 (recognition.ok 為 false)、LINE 回覆失敗、或 guard 判定結構不齊全時都不進扣量入口。
     // providerId 只在成功時存在，所以這裡扣的一定是真正產出結果的那家。

@@ -435,6 +435,23 @@ fallback 的第二家拿到同一個 512 必然一起爆 → chain 用盡 → �
 - **嘗試「修復」模型輸出（自動補段、自動猜數字）**：猜錯的風險比明確告知「請重新拍攝」或「請向藥師確認」更高，尤其是劑量數字。
 - **比對單位與中文數字**：第一版先驗證「數字集合」這個最便宜、最少誤判的規則能不能過濾掉大部分錯誤；之後有真實案例再決定要不要擴大範圍。
 
+## 藥袋／回診單辨識升級重點分區 Flex Card
+
+結構化照片辨識成功通過 `applyPhotoGuard()` 後，`src/webhook/photoHandler.ts` 改用 `buildPhotoRecognitionFlexMessage()`（`src/line/flexMessage.ts`）呈現高對比、大字體、`size: "giga"` 的重點分區 LINE Flex Message；解析規則與守門共用 `src/translate/photoGuard.ts`，避免維護兩份四段標題 parser 而漂移。
+
+- **分區與閱讀順序**：若以模型原始輸出 `recognition.text` 偵測到危險訊號，紅色緊急提醒區（`URGENT_WARNING` 與選填 `EMERGENCY_CONTACT`）一律置頂；一般內容先放**印尼文看護閱讀區**（高對比藍底 `#E3F2FD`、大字體 `md`），再放**服藥劑量／時間重點**、**中文摘要（家屬閱讀）**、**需向家屬／藥師確認事項**（非「無」時轉醒目橘框）與**辨識原文（核對藥袋實體）**。
+- **劑量／時間重點與安全邊界**：`extractMedicationHighlights()` 產出不含數字的雙語時段標籤（飯前／飯後／隨餐／空腹／睡前／早中晚／早晚／早上／中午／傍晚／晚上），並採**子句層級**否定防護（以句讀切開，同一子句出現「請勿」「不可」「不要」「jangan」「dilarang」等否定詞即抑制該標籤，如「睡前請勿服用」「請勿飯前或空腹服用」「jangan diminum sebelum makan atau sebelum tidur」「jangan makan sebelum tidur」，同時排除「特別／分別」等非否定詞彙的「別」）；數字劑量片段僅從 `辨識原文` 原樣節錄（最多 6 行），且在 `number_mismatch` 時留空，避免把不可信的摘要數字印進重點區。
+- **安全上限與純文字 fallback（雙層保險）**：
+  1. 組裝前檢查：缺段或順序錯誤（`missing_section`）、照片模糊／重拍提示（`isUnclearPhotoResult()` 比對完整重拍提示或純無法辨識原文，避免誤傷只有單一欄位模糊的藥袋）、單段超過 1,500 字元、四段總長超過 2,500 字元、或序列化後 UTF-8 payload 超過 20,000 bytes（低於 LINE 30 KB 上限）時，一律回傳 `null` 自動退回完整純文字回覆，不截斷關鍵藥名或劑量。
+  2. 送出時檢查：若 `replyFlexMessage()` 回傳非 2xx（例如 LINE API 驗證拒收），立刻補送純文字 `finalReply` 並記錄 `photo_flex_reply_fallback`；補送成功時不發失敗告警並照常扣量。
+- **`altText` 與隱私**：`altText` 依嚴重度加註緊急或需確認前綴，並以 UTF-16 code unit 安全截斷在 400 以內（逐 Unicode code point 累加避免切壞 emoji surrogate pair）；`number_mismatch` 時不把摘要內文放進 `altText`。若 `辨識原文：` 之前存在任何非空白 preamble，`buildPhotoRecognitionFlexMessage()` 主動回傳 `null` 退回純文字（不改動 `extractPhotoSections()` 以免影響扣量判斷）。新增的 `safeLog` 只記錄固定狀態事件（`photo_flex_fallback`、`photo_flex_reply_fallback`），不記錄原文。
+
+### Rejected alternatives
+
+- **新增第五段強制標題給服藥時段**：會破壞既有四段契約與 `photoGuard` 規則，並讓舊輸出或尚未對齊格式時被誤判為 `missing_section` 而整張退回不扣量。
+- **超長內容改為截斷後塞進 Flex Card**：可能切掉最後幾項藥物或劑量，照護風險遠高於退回可完整顯示 5,000 字的純文字回覆。
+- **在 Flex builder 內另寫一份四段 parser**：遲早會與 `photoGuard.ts` 漂移，且可能漏掉 `number_mismatch` 替換後的摘要安全文字。
+
 ## 照護危險訊號偵測 v0（Issue #82）
 
 `src/translate/safetyGuard.ts` 決定要不要在譯文後附「這可能需要立即聯絡家人或醫療人員。」。設計文件、類別清單、刻意不收的情境、抑制規則與**待擁有者拍板的 18 個項目**都在 [`docs/safety/danger-signal-detection.md`](docs/safety/danger-signal-detection.md)；語料在 `scripts/fixtures/safety/danger-signals-v0.json`（137 句中文、108 句印尼文，全部虛構，欄位對齊 benchmark 題庫）。清單與門檻在擁有者用實際句型試過之前**不算定案**。

@@ -1,9 +1,8 @@
-// 檔案用途：照片辨識輸出守門（Issue #72）。photoHandler 完全信任 Gemini 的自由格式輸出，
-// 沒有任何 parser；這裡加便宜、確定性的檢查：四段標題是否齊全且順序正確，以及「中文摘要」與
-// 「印尼文翻譯」兩個輸出段的數字是否都能在辨識原文裡找到，攔住「模型漏輸出一段」與「劑量跟原文對不上」。
-// 數字守門的兩個方向（家屬看的中文、看護看的印尼文）設計決策見 TECHNICAL.md「翻譯數字守門與語言判斷修正」。
-// 所在層：src/translate，被 src/webhook/photoHandler.ts 呼叫；只做純字串處理，不呼叫任何外部 API。
-// 主要關聯：四段標題字串必須跟 src/gemini/prompt.ts 的 PHOTO_INSTRUCTION 完全一致，改一邊要同步改另一邊。
+// 檔案用途：照片辨識輸出守門與結構解析（Issue #72 與 Flex 卡片升級）。
+// 檢查四段標題完整性、「中文摘要」與「印尼文翻譯」雙向數字一致性，並提供單一真相來源的區塊解析、模糊重拍判斷與服藥劑量／時間重點抽取。
+// 數字守門設計決策見 TECHNICAL.md「翻譯數字守門與語言判斷修正」；Flex 卡片升級見「藥袋／回診單辨識升級重點分區 Flex Card」。
+// 所在層：src/translate，被 src/webhook/photoHandler.ts 與 src/line/flexMessage.ts 呼叫；只做純字串處理，不呼叫外部 API。
+// 主要關聯：四段標題與重拍提示字串必須跟 src/gemini/prompt.ts 的 PHOTO_INSTRUCTION 完全一致，改一邊要同步改另一邊。
 
 import { safeLog } from "../privacy/logGuard"
 
@@ -22,19 +21,41 @@ export interface PhotoGuardResult {
 
 // 順序即檢查依據：四段標題必須依序出現，順序錯或缺任何一段都視為辨識不可靠。
 const RAW_HEADER = "辨識原文："
+export const PHOTO_RAW_HEADER = RAW_HEADER
 const ID_HEADER = "印尼文翻譯："
 const SUMMARY_HEADER = "中文摘要："
 const CONFIRM_HEADER = "需要確認的地方："
 const SECTION_HEADERS = [RAW_HEADER, ID_HEADER, SUMMARY_HEADER, CONFIRM_HEADER] as const
 
-interface PhotoSections {
+// 與 src/gemini/prompt.ts PHOTO_INSTRUCTION 的模糊照片重拍提示保持完全一致。
+export const PHOTO_UNCLEAR_PROMPT_HINT = "照片不清楚，請重新拍攝更清楚、對焦正確的照片再傳一次"
+
+const UNCLEAR_RAW_ONLY_VALUES = new Set([
+  "無法辨識",
+  "無法辨識文字",
+  "無法可靠辨識",
+  "看不清楚",
+  "照片模糊",
+  "照片不清楚",
+  "辨識失敗"
+])
+
+export interface PhotoSections {
   辨識原文: string
   印尼文翻譯: string
   中文摘要: string
   需要確認的地方: string
 }
 
-const extractSections = (text: string): PhotoSections | null => {
+export interface MedicationHighlights {
+  // 不含數字的雙語時段標籤，方便看護與家屬快速掃視服藥時段。
+  timingTags: string[]
+  // 直接從「辨識原文」保留原字的劑量／頻率節錄；數字不一致時留空，避免誤導。
+  dosageLines: string[]
+  dosageTruncated: boolean
+}
+
+export const extractPhotoSections = (text: string): PhotoSections | null => {
   const [rawStart, idStart, summaryStart, confirmStart] = SECTION_HEADERS.map((header) =>
     text.indexOf(header)
   )
@@ -727,9 +748,316 @@ const rebuildWithMismatch = (sections: PhotoSections, mismatch: MismatchDetail):
   )
 }
 
+// 判斷是否為「雖然輸出完整四段，但模型實際上認定照片模糊並請使用者重拍」。
+// 避免誤傷正常藥袋上只有某一小欄位寫「無法辨識有效日期」的情況，因此僅比對完整提示或純無法辨識原文。
+export const isUnclearPhotoResult = (sections: PhotoSections, rawText: string): boolean => {
+  if (rawText.includes(PHOTO_UNCLEAR_PROMPT_HINT)) return true
+  if (sections.需要確認的地方.includes("請重新拍攝")) return true
+
+  const normalizedRaw = sections.辨識原文.replace(/[（()）。.！!？?\s]/g, "")
+  return UNCLEAR_RAW_ONLY_VALUES.has(normalizedRaw)
+}
+
+// 子句層級否定詞防護：先依句界切句，再依逗號切子句；
+// 同一句內一旦出現否定詞，後續未帶顯式轉折／肯定引導詞的列舉子句仍延續否定作用域，
+// 避免「請勿於飯前，空腹服用」「Jangan diminum sebelum makan, perut kosong atau sebelum tidur」漏出禁忌綠標；
+// 「別」排除常見非否定詞（特別／分別／區別／個別／差別／類別／性別／識別／級別／辨別／科別／判別／鑑別／別名），避免誤抑正常用藥提醒。
+const TIMING_HARD_SENTENCE_SPLIT_PATTERN = /[。\n；;！？!?]/
+const TIMING_ABBREVIATION_TOKENS = new Set([
+  "tab",
+  "cap",
+  "no",
+  "dr",
+  "min",
+  "maks",
+  "max",
+  "dlm",
+  "dgn",
+  "pd",
+  "tgl",
+  "utk",
+  "sblm",
+  "tdk",
+  "jgn",
+  "dll",
+  "dsb",
+  "etc",
+  "vs",
+  "mr",
+  "mrs",
+  "ms",
+  "prof",
+  "apt"
+])
+const TIMING_SUBCLAUSE_SPLIT_PATTERN = /[，,]/
+const ZH_TIMING_CLAUSE_NEGATION_PATTERN =
+  /(?:請勿|切勿|勿|不可|不要|不宜|不准|不許|不吃|不服|不行|不是|不適合|不適宜|無須|無需|忌|切忌|禁|禁止|避免|不能|不需|不用|不必|不得|停用|停服|停吃|停止|暫停|(?<![特分區個差類性識級辨科判鑑])別(?!名)|不應|不建議)/
+const ID_TIMING_CLAUSE_NEGATION_PATTERN =
+  /\b(?:janganlah|jangan|jgn|dilarang|dihindari|menghindari|hindari|tanpa|bukan|hentikan|stop|pantang|(?:tidak|tak|tdk|gak|ga|nggak)\s+(?:boleh|perlu|dianjurkan|disarankan|usah|diminum|baik|bisa|aman|sebelum|sesudah|saat|pada|di|ketika|waktu))\b/i
+const ZH_CLAUSE_CONTRAST_RESET_PATTERN =
+  /^\s*(?:但(?:是)?|不過|然而|而是|請|改(?:為|在|成|於|用|吃|服|早|中|晚|飯|餐|睡)|應該|應|建議|宜|可於|可以)/
+const ID_CLAUSE_CONTRAST_RESET_PATTERN =
+  /^\s*(?:tetapi|tapi|melainkan|namun|akan\s+tetapi|sebaiknya|seharusnya|dianjurkan|harus|boleh|silakan)\b/i
+
+// 保守判斷 ASCII 句點是否為真實句界，避免 s.d.／tab.／No.／p.m.／1.／... 提前切斷否定作用域。
+const isSentenceBoundaryDot = (segment: string, dotIndex: number): boolean => {
+  const prev = segment[dotIndex - 1]
+  const next = segment[dotIndex + 1]
+  if (prev === "." || next === ".") return false
+  if (next !== undefined && /\d/.test(next)) return false
+  if (prev !== undefined && /\d/.test(prev)) return false
+
+  let wordStart = dotIndex
+  while (wordStart > 0) {
+    const ch = segment[wordStart - 1]
+    if (ch === undefined || !/[A-Za-z]/.test(ch)) break
+    wordStart -= 1
+  }
+  const prevWord = segment.slice(wordStart, dotIndex)
+  // 單字母（如 s.d.、a.m.、p.m.）與已知醫療／印尼文縮寫一律不切句。
+  if (prevWord.length === 1) return false
+  if (prevWord.length > 1 && TIMING_ABBREVIATION_TOKENS.has(prevWord.toLowerCase())) return false
+
+  // 以索引往前掃描維持 O(N)，僅在行尾、漢字（支援中印混排無空白）或空白＋大寫字母／漢字處切句。
+  if (next === undefined) return true
+  if (/[\u4e00-\u9fff]/.test(next)) return true
+  if (!/\s/.test(next)) return false
+  let cursor = dotIndex + 1
+  while (cursor < segment.length) {
+    const ch = segment[cursor]
+    if (ch === undefined || !/\s/.test(ch)) break
+    cursor += 1
+  }
+  const afterSpaces = segment[cursor]
+  if (afterSpaces === undefined) return true
+  return /[A-Z\u4e00-\u9fff]/.test(afterSpaces)
+}
+
+const splitTimingSentences = (text: string): string[] => {
+  const sentences: string[] = []
+  for (const segment of text.split(TIMING_HARD_SENTENCE_SPLIT_PATTERN)) {
+    if (!segment) continue
+    let start = 0
+    for (let i = 0; i < segment.length; i += 1) {
+      if (segment[i] !== "." || !isSentenceBoundaryDot(segment, i)) continue
+      const piece = segment.slice(start, i)
+      if (piece) sentences.push(piece)
+      start = i + 1
+    }
+    const tail = segment.slice(start)
+    if (tail) sentences.push(tail)
+  }
+  return sentences
+}
+
+interface TimingRule {
+  label: string
+  zhPattern: RegExp
+  idPattern?: RegExp
+}
+
+const TIMING_RULES: readonly TimingRule[] = [
+  {
+    label: "飯前 / Sebelum makan",
+    zhPattern: /(?:飯|餐|早餐|午餐|晚餐)前/g,
+    idPattern: /\bsebelum\s+makan\b/gi
+  },
+  {
+    label: "飯後 / Sesudah makan",
+    zhPattern: /(?:飯|餐|早餐|午餐|晚餐)後/g,
+    idPattern: /\b(?:sesudah|setelah)\s+makan\b/gi
+  },
+  {
+    label: "隨餐 / Saat makan",
+    zhPattern: /隨餐/g,
+    idPattern: /\b(?:saat|bersama|sewaktu)\s+makan\b/gi
+  },
+  {
+    label: "空腹 / Perut kosong",
+    zhPattern: /空腹/g,
+    idPattern: /\bperut\s+kosong\b/gi
+  },
+  {
+    label: "睡前 / Sebelum tidur",
+    zhPattern: /睡前/g,
+    idPattern: /\bsebelum\s+tidur\b/gi
+  },
+  {
+    label: "早中晚 / Pagi・Siang・Malam",
+    zhPattern: /早\s*[、,，/・]?\s*中\s*[、,，/・]?\s*晚/g
+  },
+  {
+    label: "三餐 / Pagi・Siang・Malam",
+    zhPattern: /三餐/g
+  },
+  {
+    label: "早晚 / Pagi & Malam",
+    zhPattern: /早\s*[、,，/・]?\s*晚/g
+  },
+  {
+    label: "早上 / Pagi",
+    zhPattern: /早(?:上|餐)/g,
+    idPattern: /\bpagi\b/gi
+  },
+  {
+    label: "中午 / Siang",
+    zhPattern: /中(?:午|餐)/g,
+    idPattern: /\bsiang\b/gi
+  },
+  {
+    label: "傍晚 / Sore",
+    zhPattern: /傍晚|下午/g,
+    idPattern: /\bsore\b/gi
+  },
+  {
+    label: "晚上 / Malam",
+    zhPattern: /晚(?:上|餐)/g,
+    idPattern: /\bmalam\b/gi
+  }
+]
+
+const DOSAGE_UNIT_PATTERN =
+  /\d+(?:[.,]\d+)?\s*(?:(?:mg|mcg|g|ml|cc|IU)(?![A-Za-z])|顆|粒|錠|包|匙|滴|噴|片|支|袋|單位)/i
+const FREQUENCY_PATTERN =
+  /(?:每日|每天|一天|一日|每\s*\d+\s*小時|一次|每次|早中晚|早晚|睡前|(?:飯|餐|早餐|午餐|晚餐)[前後]|空腹|隨餐).{0,16}(?:[一二三四五六七八九十半\d]+(?:[.,]\d+)?\s*(?:次|顆|粒|錠|包|匙|滴|噴|片|支|袋|小時|天|mg|mcg|ml|cc)|服用)/i
+const SHORT_RATE_PATTERN = /[一二三四五六七八九十半\d]+\s*(?:次|顆|粒|錠|包)\s*(?:\/|每|日|天)/
+
+const MAX_DOSAGE_LINES = 6
+const MAX_DOSAGE_LINE_LENGTH = 80
+
+const isClauseNegated = (clause: string, lang: "zh" | "id"): boolean =>
+  lang === "zh"
+    ? ZH_TIMING_CLAUSE_NEGATION_PATTERN.test(clause)
+    : ID_TIMING_CLAUSE_NEGATION_PATTERN.test(clause)
+
+const isClauseContrastReset = (clause: string, lang: "zh" | "id"): boolean =>
+  lang === "zh"
+    ? ZH_CLAUSE_CONTRAST_RESET_PATTERN.test(clause)
+    : ID_CLAUSE_CONTRAST_RESET_PATTERN.test(clause)
+
+const scanTimingMatches = (
+  text: string,
+  pattern: RegExp,
+  lang: "zh" | "id"
+): { matched: boolean; negated: boolean } => {
+  const matcher = new RegExp(pattern.source, pattern.flags)
+  let matched = false
+  let negated = false
+  for (const sentence of splitTimingSentences(text)) {
+    if (!sentence) continue
+    let negatedInSentence = false
+    for (const subClause of sentence.split(TIMING_SUBCLAUSE_SPLIT_PATTERN)) {
+      if (!subClause) continue
+      const selfNegated = isClauseNegated(subClause, lang)
+      if (selfNegated) {
+        negatedInSentence = true
+      } else if (negatedInSentence && isClauseContrastReset(subClause, lang)) {
+        // 僅在出現顯式轉折或肯定引導詞（如「請飯後服用」「tetapi sesudah makan」）時才結束前段否定作用域。
+        negatedInSentence = false
+      }
+      // pattern 帶有 g flag，逐子句重用前必須歸零 lastIndex，避免前一子句匹配後漏掃下一子句。
+      matcher.lastIndex = 0
+      if (!matcher.test(subClause)) continue
+      if (negatedInSentence) {
+        negated = true
+      } else {
+        matched = true
+      }
+    }
+  }
+  return { matched, negated }
+}
+
+// 從照片結構化段落抽取高可讀的時段標籤與原文劑量節錄。
+// 數字片段只取自「辨識原文」且在 numberMismatch 時留空，不從摘要推估或拼湊跨句數字。
+export const extractMedicationHighlights = (
+  sections: PhotoSections,
+  options?: { numberMismatch?: boolean }
+): MedicationHighlights => {
+  const negatedLabels = new Set<string>()
+  const matchedLabels = new Set<string>()
+
+  for (const rule of TIMING_RULES) {
+    const zh = scanTimingMatches(sections.辨識原文, rule.zhPattern, "zh")
+    const id = rule.idPattern
+      ? scanTimingMatches(sections.印尼文翻譯, rule.idPattern, "id")
+      : { matched: false, negated: false }
+
+    // 只要中文原文或印尼文任一側出現否定語境就擋掉該正向標籤，採保守安全原則。
+    if (zh.negated || id.negated) {
+      negatedLabels.add(rule.label)
+      continue
+    }
+    if (zh.matched || id.matched) {
+      matchedLabels.add(rule.label)
+    }
+  }
+
+  // 若子時段（早／中／晚）任一遭否定，必須同步抑制包含它的集合標籤，避免「早中晚飯後，但不要在晚上吃」仍輸出「早中晚」。
+  if (
+    negatedLabels.has("早上 / Pagi") ||
+    negatedLabels.has("中午 / Siang") ||
+    negatedLabels.has("晚上 / Malam")
+  ) {
+    negatedLabels.add("早中晚 / Pagi・Siang・Malam")
+    negatedLabels.add("三餐 / Pagi・Siang・Malam")
+  }
+  if (negatedLabels.has("早上 / Pagi") || negatedLabels.has("晚上 / Malam")) {
+    negatedLabels.add("早晚 / Pagi & Malam")
+  }
+
+  const timingTags: string[] = []
+  // 必須確認「早中晚」本身未被子時段否定抑制，否則會把合法的「早晚」標籤一併誤藏。
+  const hasFullDay =
+    matchedLabels.has("早中晚 / Pagi・Siang・Malam") &&
+    !negatedLabels.has("早中晚 / Pagi・Siang・Malam")
+  for (const rule of TIMING_RULES) {
+    if (negatedLabels.has(rule.label) || !matchedLabels.has(rule.label)) continue
+    // 已命中「早中晚」時省略同義的「三餐」與子集合「早晚」，避免版面重複擁擠。
+    if (
+      hasFullDay &&
+      (rule.label === "三餐 / Pagi・Siang・Malam" || rule.label === "早晚 / Pagi & Malam")
+    ) {
+      continue
+    }
+    if (!timingTags.includes(rule.label)) timingTags.push(rule.label)
+  }
+
+  if (options?.numberMismatch) {
+    return { timingTags, dosageLines: [], dosageTruncated: false }
+  }
+
+  const seenLines = new Set<string>()
+  const allDosageLines: string[] = []
+  // 保留原始未正規化行文字以便對照藥袋，逐行正規化數字比對以避免兩份陣列索引漂移。
+  const rawCandidates = sections.辨識原文
+    .split(/[\n。；;]+/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && line.length <= MAX_DOSAGE_LINE_LENGTH)
+
+  for (const rawLine of rawCandidates) {
+    if (seenLines.has(rawLine)) continue
+    const normalizedLine = normalizeDigits(rawLine)
+    if (
+      DOSAGE_UNIT_PATTERN.test(normalizedLine) ||
+      FREQUENCY_PATTERN.test(normalizedLine) ||
+      SHORT_RATE_PATTERN.test(normalizedLine)
+    ) {
+      seenLines.add(rawLine)
+      allDosageLines.push(rawLine)
+    }
+  }
+
+  return {
+    timingTags,
+    dosageLines: allDosageLines.slice(0, MAX_DOSAGE_LINES),
+    dosageTruncated: allDosageLines.length > MAX_DOSAGE_LINES
+  }
+}
+
 // rawText 是 Gemini 照片辨識的原始輸出；fallbackMessage 是結構不齊全時要回覆的中印雙語提示。
 export const applyPhotoGuard = (rawText: string, fallbackMessage: string): PhotoGuardResult => {
-  const sections = extractSections(rawText)
+  const sections = extractPhotoSections(rawText)
   if (!sections) {
     safeLog({ type: "photo_guard_failed", detail: "missing_section" })
     return { text: fallbackMessage, chargeable: false, failureType: "missing_section" }
