@@ -48,7 +48,7 @@ LINE Reply API remains the right default for caregiver conversation flow because
 - [x] Reject LINE audio messages longer than 60 seconds before fetching content or calling Gemini.
 - [x] Keep photo processing on demand through KV + quick reply instead of automatic OCR on every image.
 - [x] Put Gemini and OpenAI behind one translation provider contract (Issue #52) so a dedicated translation API can be added and compared without touching the webhook or the metering code.
-- [ ] Add a lightweight in-isolate circuit breaker for repeated Gemini 429/503/timeout bursts.
+- [x] Add a lightweight in-isolate circuit breaker for repeated provider 429/503/timeout bursts (see 「Provider 輕量級熔斷器」below).
 - [ ] Re-evaluate a dedicated translation API only after production token logs show text translation cost is material.
 
 ### Design Decisions
@@ -317,6 +317,25 @@ LINE access token 過期時，翻譯與告警推播會「一起」失敗，而�
 
 語音任務有兩個步驟（逐字稿、翻譯逐字稿），兩步都走 audio 這條 chain，所以即使設了 `OPENAI_API_KEY`，逐字稿的翻譯仍由 Gemini 做——這是沿用改版前的行為，不是新決定。扣量以「做逐字稿那家」的音訊價格計一次，因為語音是以整個任務、而不是以步驟計費；要改成翻譯步驟也走 OpenAI，必須連音訊計價一起重新評估。
 
+### Provider 輕量級熔斷器（in-isolate）
+
+當單一 provider 連續發生暫時性故障（timeout／429／503）時，如果每則照護訊息都硬打一次並乾等 15 秒逾時，看護只會覺得機器人卡住。`src/translate/circuitBreaker.ts` 提供純記憶體、無外部相依的 in-isolate 熔斷器，整合進 `src/translate/providerRouter.ts`：
+
+- **三態與預設參數**：以 `TranslationProviderId` 為單位維護 `closed` → `open` → `half-open`。連續 3 次可跳脫失敗（`timeout`、`rate_limit`、`service_unavailable`）後開啟熔斷，冷卻 60 秒（`DEFAULT_CIRCUIT_FAILURE_THRESHOLD = 3`、`DEFAULT_CIRCUIT_COOLDOWN_MS = 60_000`）。冷卻期內 `runChain` 直接跳過該 provider、秒切 fallback；期滿後僅放行第一筆請求做 `half-open` 探測（其餘併發請求立即走 fallback 避免驚群），探測成功即關閉恢復，遇可跳脫失敗則重啟冷卻；若探測遇非跳脫失敗（如截斷或 400），代表上游仍有回應，僅釋放探測鎖而不重啟冷卻。
+- **只計算暫時性上游失敗**：`src/translate/provider.ts` 新增 `ProviderFailureKind` 與 per-call `ProviderCallOptions.onFailure` callback，維持既有 `Promise<string | null>` 回傳契約不變。`MAX_TOKENS` 截斷、空回應、400 等多半屬單則訊息特徵，既不累加失敗數也不清零既有連續失敗數，避免誤把唯一支援語音／照片的 Gemini 整家關掉。
+- **與既有 client 重試的單位對齊**：`src/gemini/client.ts` 會在單次呼叫內先重試 429／503 兩次，重試用盡後才呼叫一次 `onFailure`，確保熔斷門檻以「邏輯 provider 呼叫」計算，不會一次短暫抖動就把門檻打穿。
+- **世代碼（generation）防污染**：每次狀態切換遞增單調遞增的世代碼（不隨 `reset` 歸零），熔斷前或 `reset` 前就飛出去的慢請求回來時會被忽略，避免誤關剛開啟的冷卻或污染新狀態。
+- **預檢與全熔斷降級**：熔斷跳過留在 `runChain` 而不放進 `resolveProviderChain`，確保 `estimateTaskUnits` 仍以設定值估算最壞成本（避免冷卻滿剛好探測成功時預檢只看低價卻扣高價）。若 chain 內所有 provider 都在冷卻中，會記錄 `translation_all_circuits_open` 與 `translation_chain_exhausted`、保留既有的 `alertOnExhausted` 告警並回 `{ ok: false, text: null, providerId: null }`，不扣量也不外洩任何訊息原文。
+- **隱私與可測性**：狀態轉換與跳過事件只透過 `safeLog` 記固定事件名、provider id、步驟標籤、失敗分類枚舉與失敗次數，不含原文、prompt、錯誤訊息或金鑰；支援注入時鐘、`createProviderRouter(..., { circuitBreaker })` 與模組層級 `resetProviderCircuitBreaker`。
+
+#### Rejected alternatives
+
+- **熔斷狀態存 KV 或 D1**：跨 isolate 共享狀態會在每則訊息的關鍵路徑多一次網路 I/O，也可能受最終一致性與故障時的讀寫錯誤拖累；輕量級 in-isolate 記憶體狀態足以在同一個熱 isolate 裡擋掉連續逾時風暴。
+- **把 `callGemini`／`callOpenAI` 回傳值改成物件**：會破壞驗證腳本、benchmark 腳本與多個既有測試的 `string | null` 契約；改用 per-call optional `onFailure` callback 兼顧型別安全與併發隔離。
+- **在 `resolveProviderChain` 過濾掉開啟中的 provider**：會讓 `estimateTaskUnits` 在冷卻邊界少估成本，也會把「熔斷冷卻中」混同成「沒設定 API key」（`translation_provider_unavailable`）。
+- **任何 `null` 回傳都累計熔斷**：連續幾則長訊息觸發 `MAX_TOKENS` 或格式錯誤就關掉 Gemini，會把所有看護的文字備援、語音與照片一起停擺。
+- **在本 PR 順手做 `alertOnExhausted` 告警去重**：屬於獨立的告警節流議題，避免擴大本次改動範圍；若日後全熔斷期間告警過吵，再另開 issue 處理。
+
 ### Rejected alternatives
 
 - **把組好的 prompt 當成 provider 介面的輸入**：Gemini 與 OpenAI 今天確實共用同一份 prompt，這樣改最省事；但純翻譯 API 沒有 prompt 可吃，介面一開始就會排除掉這次抽象層最想比較的對象。
@@ -337,6 +356,15 @@ LINE access token 過期時，翻譯與告警推播會「一起」失敗，而�
 - **不進 `npm test` 也不進 CI**：打真實 API 慢（每次數秒）、不穩定（會遇到 503、模型輸出非決定性），CI 也不該持有真實金鑰。
 - 逐段印出 pass/fail（轉錄 → 語言判斷 → 翻譯），任何一段失敗就停在那一段，方便一眼看出退化在哪個環節；有一項失敗，最終 exit code 就非零。
 - 腳本是純 Node 環境（讀本機檔案、`process.env`），跟 `src/`／`test/` 的 Cloudflare Workers 型別環境不同，因此用獨立的 `tsconfig.scripts.json`（只載入 `@types/node`，不載入 `@cloudflare/workers-types`／`vitest/globals`）typecheck，`npm run typecheck` 會依序跑兩次 `tsc --noEmit`。
+
+## 手動驗證腳本：scripts/verify-photo.ts
+
+照片辨識的單元測試（`test/webhook/photoHandler.test.ts`、`test/translate/photoGuard.test.ts`）使用假位元組與 mock 回應，抓不到真實視覺模型漏讀劑量、破壞四段格式或對模糊照片猜測／捏造藥名的行為退化。比照 `scripts/verify-audio.ts` 補上這層手動回歸驗證：
+
+- **直接匯入 `src/` 現有模組**：使用 `buildPhotoTranslationPrompt`（`src/gemini/prompt.ts`）、`callGemini`（`src/gemini/client.ts`）、`OUTPUT_TOKEN_BUDGET.photo`（`src/translate/provider.ts`）與 `applyPhotoGuard`（`src/translate/photoGuard.ts`），刻意繞過 `providerRouter.ts` 以單獨檢查 Gemini 視覺辨識退化；模型讀 `GEMINI_PHOTO_MODEL ?? GEMINI_MODEL`（對齊 `src/translate/providers/gemini.ts`）。
+- **合成零個資圖片 fixture（`scripts/fixtures/photo/`）**：以 macOS 內建 `swift`（`generate.swift`，AppKit + CoreImage）生成三張 100% 虛構 PNG（`prescription-zh.png` 繁體中文假藥袋含整數與小數劑量 `500mg`/`10mg`/`0.5 顆`、`blurry-unreadable.png` 動態＋高斯模糊低對比圖、`caregiver-note.png` 手寫風格中印雙語便條）。
+- **純函式規則獨立抽取（`scripts/verifyPhotoRules.ts`）**：除了複用 `applyPhotoGuard`（擋缺段與「摘要多出／錯數字」），額外檢查 `辨識原文` 與 `中文摘要` 的預期數字不遺漏（涵蓋全形與逗號小數 `0,5`）、`印尼文翻譯` 含拉丁字母，以及模糊圖必須在 `辨識原文` 註明無法辨識、回覆含重拍／對焦提醒且不命中被模糊隱藏的禁猜詞。規則由 `test/scripts/verifyPhotoRules.test.ts` 在 `npm test` 中覆蓋，並直接比對 `buildPhotoTranslationPrompt()` 的標題順序防止靜默漂移。
+- **必須顯式帶 `GEMINI_API_KEY` 才會執行，不進 `npm test` 或 CI**：沒有金鑰時印出用法並以非零 exit code 結束，不靜默跳過或呼叫外部 API。
 
 ## 翻譯品質 benchmark v0（Issue #71）
 
@@ -758,6 +786,58 @@ To improve usability for employers and Indonesian caregivers, system commands us
 - **用大型模型或正規式猜測 `1.000` 是小數還是千分位**：跨語系藥袋可能同時出現兩種習慣，猜錯會讓 `1mg` 與 `1000mg` 靜默通過，維持同型比對、異型提醒更保守。
 - **Known follow-up（CodeRabbit `PRRT_kwDOWfMmTM7JuFwh`）**：`photoGuard.ts` 目前仍採 bag-of-numbers 設計，不會區分「頻率數字」與「劑量數字」（如 `每次兩顆，每日一次` 誤寫 `1 顆` 仍會通過，基線阿拉伯數字亦同），後續需視實際誤報／漏報率評估是否引入角色分區。
 
+## 加值連結簽章與對外網域（checkout signed link）
+
+過去 `/payment/checkout` 的 `GET` 與 `POST` 僅以正規式檢查 `tenantId` 形狀，未驗證連結是否由 bot 簽發，任何人只要改網址裡的 `tenantId` 就能替任意（甚至不存在的）租戶建立 pending 訂單、寫入 `tenants` 資料表並佔住每戶每月 NT\$50 加值上限。同時，`POST /payment/checkout` 送給藍新的 `NotifyURL`／`ReturnURL`／`ClientBackURL` 也直接從 `c.req.url` 推算網域。本次修改如下：
+
+1. **HMAC-SHA256 簽章加值連結（`src/payment/checkoutLink.ts`）**：
+   - `/加值`、`/線上付款`（`src/webhook/textCommands.ts`）透過 `buildSignedCheckoutUrl` 簽發帶 `tenantId`、`exp`（有效 60 分鐘，`CHECKOUT_LINK_TTL_SECONDS = 3600`）與 `sig`（base64url）的結帳連結；簽章內容帶版本前綴 `care-translate/checkout-link/v1\n<tenantId>\n<exp>`。
+   - `/payment/checkout` `GET` 與 `POST` 在碰觸 D1 `tenants`／`prepaid_orders` 之前以 `crypto.subtle.verify`（常數時間比對）驗章，並將簽章欄位以 `<input type="hidden">` 帶入表單提交。過期回 `403 EXPIRED_LINK_PAGE`，缺少／竄改回 `403 INVALID_LINK_PAGE`。
+   - **獨立密鑰且 fail-closed**：使用獨立 Worker secret `CHECKOUT_LINK_SECRET`（修剪空白後 UTF-8 長度須 `>= 32 bytes`，不共用 `LINE_CHANNEL_SECRET`，避免任一邊輪替密鑰影響另一邊）。當 `PAYMENTS_ENABLED="true"` 卻未設定或密鑰過短時，`/加值` 回雙語暫停提示並發送 `sendAlert`，`/payment/checkout` 回 `503 UNAVAILABLE_PAGE`，絕不退回成未簽章模式。
+   - 允許合法的新 LINE 使用者在還沒翻譯過任何訊息之前就先 `/加值`（只要持有 bot 在群組／對話簽出的有效連結，建單仍照舊建立錢包列，不會誤擋新戶）。
+2. **`PUBLIC_APP_ORIGIN` 嚴格驗證與 fail-closed（`src/routes/payment.ts`、`src/webhook/textCommands.ts`）**：
+   - `getPublicAppOrigin` 僅接受純 HTTPS origin（無路徑、query 或 hash；非 localhost）。`/加值` 缺失或無效時 fail-closed 並告警，不退回假網域；`POST /payment/checkout` 在呼叫 `createPrepaidOrder` **之前**先驗證 origin，非本機 loopback 缺失或無效時回 `503` 且不寫入任何 `pending` 訂單，避免白白佔住租戶 NT\$50 月上限。
+3. **`mismatch` 回傳頁 `/客服` 文案修正**：
+   - `RETURN_PAGE_COPY.mismatch` 曾指引使用者「傳送 `/客服`」，但程式沒有這個指令，傳了會被當成一般訊息翻譯或遭陌生人私訊閘門擋下。改為請使用者先截圖保留畫面，再透過 LINE 聯繫我們（專屬 `/客服` 指令列為後續產品功能決定）。
+
+### Rejected alternatives
+
+- **共用 `LINE_CHANNEL_SECRET`**：輪替 LINE webhook 密鑰會讓進行中的結帳連結全部失效，反之亦然，違反密鑰隔離原則。
+- **在 KV 存一次性 nonce 表格**：需要額外 KV 寫入與清理，在使用者打開頁面後又重新整理或送出表單時容易把正常結帳踢掉；短期 60 分鐘 TTL＋已存在的每月 NT\$50 上限已足夠封住跨戶濫用。
+- **密鑰未設定時退回允許未簽章連結**：等於部署漏設密鑰時靜默關閉保護，高風險付款入口必須 fail-closed。
+
+## LINE 雙語圖文選單（Rich Menu）與部署腳本
+
+- **單一真相來源**：`src/line/richMenu.ts` 集中定義 `RICH_MENU_SIZE`（`2500 × 843` compact）、`RICH_MENU_TILES`（2×2 雙語四格）、`validateRichMenu()`、`buildRichMenuSvg()` 與 `inspectRichMenuImage()`。JSON 熱區座標與 SVG 圖面由同一份資料衍生，不會錯位；模組本身不依賴 Node 內建 API，可同時在 Worker／測試／CLI 腳本使用。
+- **選用四格 compact 對應既有指令**：`/用量`、`讀取文字`、`/加值`、`/說明`，色彩沿用 `src/line/flexMessage.ts`。採用 `2500 × 843` 而非 `2500 × 1686`，減少手機對話遮蔽並保持足夠大的點擊熱區。
+- **部署腳本 `scripts/setup-rich-menu.ts`**：支援 `--dry-run`（離線驗證 JSON）、`--write-svg`（輸出雙語 SVG）、`--apply`（先驗證圖片魔數／大小／像素再建選單、上傳圖片與設預設；上傳失敗時會嘗試回復刪除空選單）、`--list`、`--cleanup`（只清同名且非預設的舊選單）與 `--delete`。操作流程與平台限制見 [`docs/ops/rich-menu.md`](docs/ops/rich-menu.md)。
+- **平台限制（1:1 vs 群組）**：LINE Rich Menu 只顯示在 1:1 聊天室，不會出現在群組。在「群組開放、私訊關閉」設定下，非白名單陌生人點按鈕會先收到「請到群組使用」提示（`groupOnlyHint.ts`）；白名單 1:1 使用者與 owner 可直接執行指令。
+
+### Rejected alternatives
+
+- **在 Rich Menu 放 `/緊急聯絡` 按鈕**：`src/webhook/textCommands.ts` 目前沒有該指令，放上去會落入翻譯模型並浪費額度；緊急狀況現階段由 `src/translate/safetyGuard.ts` 自動偵測並附加 `EMERGENCY_CONTACT`。
+- **同時放 `/訂閱` 與 `/加值`**：推廣期兩者回傳同一張價目卡，且付費開啟後 `/訂閱` 仍含舊版月費文案，並排只會混淆使用者。
+- **把 `sharp` 當成執行期依賴轉 PNG**：避免為了一次性手動部署腳本新增原生二進位套件；改為產出零依賴 SVG（並使用幾何圖示避免缺 Emoji 字型亂碼），部署時接受 `--image=<path>` 或自動偵測本機 `rsvg-convert`／`magick`。
+- **把 `/後台` 放進共用選單**：屬 owner 專用 1:1 指令，不可曝露於共用圖文選單。
+
+## Nuxt 3 公開唯讀 AI 照護評測與安全基準面板（`apps/eval-viewer`，Issue #10）
+
+為了讓維護者、母語抽查者與外部審查者不必翻閱數千行 JSON 或本機 CLI log 就能檢驗翻譯品質與安全防線，在 `apps/eval-viewer/` 新增以 **Nuxt 3 + Vue 3 (`<script setup lang="ts">`) + Tailwind CSS + Vitest** 建置的純靜態（SSG）互動式儀表板。
+
+### 核心設計決策
+
+- **最小權限同構共用（Single Source of Truth without Worker Type Bleed）**：`apps/eval-viewer/nuxt.config.ts` 與 `vitest.config.ts` 只透過三個窄別名（`@care-benchmark-rules` → `scripts/benchmarkRules.ts`、`@care-safety-guard` → `src/translate/safetyGuard.ts`、`@care-fixtures` → `scripts/fixtures`）對接零外部依賴的純 TypeScript 規則模組與全虛構語料。前端在瀏覽器直接執行與線上 Worker 完全同源的 `runHardChecks()` 與 `detectDangerSignals()`，題庫或規則一改，面板與測試自動同步；同時將根目錄 Cloudflare Worker 專屬的 D1／KV 全域型別隔絕於瀏覽器 DOM `tsconfig` 之外。
+- **三層評測指標強制分離（Anti-Misuse Metric Hierarchy）**：`apps/eval-viewer/utils/reportMetrics.ts` 嚴格實作 `docs/quality/care-translation-benchmark.md` 第 3 節防誤用規範——Tier 1 硬性 PASS 率、Tier 2 獨立風格通過率、Tier 3 照護語氣 0–2 分量尺分開呈現，且 Tier 3 **只採計 `hardPass === true` 的句子**，避免流暢客氣但翻錯吃藥對象或丟失否定詞的危險譯文拉高平均分。
+- **誠實標示內建示範快照 ＋ 純前端記憶體匯入真實報告**：公開 repo 不提交非決定性的 `scripts/out/benchmark-*.json`；面板預設載入明確標註 `isDemoSnapshot: true` 的示範對照快照（其硬性檢查結果仍由 `runHardChecks()` 對代表性誤譯輸出即時運算，而非手寫假布林），並支援透過檔案選擇或拖曳在瀏覽器記憶體解析本機 `benchmark-translation.ts` 產出的 JSON 報告。匯入驗證失敗時保留前一份有效報告不清空畫面；SSR 預渲染階段每次建立獨立唯讀 store，避免跨請求單例狀態污染。
+- **與線上 Worker 執行期完全隔離**：`wrangler` 僅打包 `src/index.ts`，根目錄 `vitest.config.ts` 明確限定 `include: ["test/**/*.test.ts"]`，`.github/workflows/ci.yml` 以獨立平行 job 驗證 `apps/eval-viewer` 的 `typecheck`、`vitest` 與 `nuxt generate`，對第一線看護使用的 LINE Bot 零執行期風險。
+
+### Rejected Alternatives
+
+- **另開獨立 repo 複製 `benchmarkRules.ts`、`safetyGuard.ts` 與 JSON 語料**：一旦主 repo 修補危險訊號正則（如 PR #86 數值解析與填充詞抑制）或新增題目，展示面板就會與真實防護邏輯脫節漂移。
+- **將整個 repository 根目錄掛為單一 `@care-root` 別名**：Nuxt 會將別名指向的整個目錄納入 `.nuxt/tsconfig.json` 的 `include`，導致 `vue-tsc` 把 `src/db/*` 與 `test/*` 的 Cloudflare `D1Database`／`KVNamespace` 全域型別捲入前端 DOM 檢查並報錯，也破壞前端不應碰觸後端資料庫層的邊界。
+- **在公開面板內直接串接 OpenAI／Gemini API 做即時翻譯沙盒**：公開前端暴露金鑰或代理端點會帶來濫用扣費與資安風險；決定性硬性規則（`runHardChecks`）與危險訊號守門（`detectDangerSignals`）本來就是純本地同步運算，在瀏覽器端 0ms 執行更能凸顯本專案「安全守門不依賴 LLM」的架構特質。
+- **合併硬性通過率與語氣分為單一加權總分（Leaderboard Score）**：違反 Benchmark 規格第 3 節——照護情境中一句意思相反但語氣滿分的譯文是安全事故，不是部分得分。
+
 ## 隱私遮罩、金鑰標頭化與 Webhook 去重硬化
 
 1. **LINE ID log 遮罩（`src/privacy/logGuard.ts`、`src/webhook/eventAccess.ts`、`src/auth/quota.ts`）**：
@@ -791,4 +871,3 @@ To improve usability for employers and Indonesian caregivers, system commands us
 - **單一總預算 `AbortController`＋最低剩餘嘗試門檻（不每次重試重置 15 秒）**：若 429/503 重試每次重新計時 15 秒，兩次重試最壞可拖到 45 秒以上，直接超過 `waitUntil` 視窗與 `replyToken` 效期；共用單一 `deadline` 並在等退避前檢查是否還有至少 `3s`，才能同時保留首輪完整 15 秒與避免發出注定被秒砍的重試。
 - **`ReadableStream` 邊讀邊算上限（不只檢查 `Content-Length`）**：chunked 傳輸可能沒有 `Content-Length` 或標頭不可信；邊讀邊累計並在超限時立即 `reader.cancel()`，可避免大檔把 Worker 128 MB 記憶體吃光才拒絕。
 - **尚未強制總串接 push fallback**：本次不更動 `audioHandler` / `photoHandler` 回覆機制，保持既有的 `replyToken` 行為與雙語錯誤文案不變，降低跨 handler 改動風險。
-
