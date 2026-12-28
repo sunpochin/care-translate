@@ -44,6 +44,8 @@
 
 - **`npm run verify:audio` 手動驗證腳本（2026-07-02 規劃，已於 Issue #47 完成，2026-09-20 補記）**：語音功能的單元測試全部用假位元組 + mock Gemini 回應，不會發現「真實 Gemini API 對真實音檔的行為退化」。`scripts/verify-audio.ts` 已實作完成：直接 import `src/` 現有函式（`buildAudioTranscriptionPrompt`、`callGemini`、`detectLanguageMode`、`buildTranslationPrompt`、`formatAudioReply`），用 `scripts/fixtures/audio/` 下的中文/印尼文合成語音檔跑完整三段式流程，讀 `GEMINI_AUDIO_MODEL`／`GEMINI_TEXT_MODEL`（或 `GEMINI_MODEL` 退回值）而不是套用 library 預設模型，除了語言比對外還驗證逐字稿內容與重複輸出的迴圈偵測。需要顯式帶 `GEMINI_API_KEY` 才執行，不放進 `npm test` 與 CI，理由不變。詳見 `TECHNICAL.md`。
 
+- **`npm run verify:photo` 手動驗證腳本（已完成）**：比照 `verify:audio`，`scripts/verify-photo.ts` 直接 import `buildPhotoTranslationPrompt`、`callGemini`、`OUTPUT_TOKEN_BUDGET.photo`（讀 `GEMINI_PHOTO_MODEL`／`GEMINI_MODEL`），搭配 `scripts/fixtures/photo/` 的三張全虛構合成圖片（繁體中文假藥袋、故意模糊圖、手寫風格雙語便條）手動驗證真實 Gemini 視覺辨識；純函式驗證規則抽在 `scripts/verifyPhotoRules.ts`（複用 `applyPhotoGuard`，並補強劑量不遺漏與模糊圖不捏造／重拍檢查），由 `test/scripts/verifyPhotoRules.test.ts` 跑在 `npm test` 中，但真實 API 呼叫需要顯式帶 `GEMINI_API_KEY` 才執行、不進 CI。詳見 `TECHNICAL.md`。
+
 - **獨立測試用 LINE 官方帳號（2026-07-02 規劃，已建立，2026-09-20 補記）**：staging 應使用獨立的 LINE Channel 與獨立的 Cloudflare Workers 環境（`wrangler.jsonc` 的 `env.staging`，service 名稱 `bahasa-tw-bot-staging`），webhook 不再只指向 production。`env.staging` 的 D1 資料庫與 KV namespace 在公開範本 `wrangler.jsonc.example` 中為 placeholder（`<YOUR_STAGING_D1_DATABASE_ID>`／`<YOUR_STAGING_KV_NAMESPACE_ID>`），使用者須依 [`docs/ops/staging-data-isolation.md`](docs/ops/staging-data-isolation.md) 建立獨立 D1／KV 並填入未進版控的 `wrangler.jsonc` 或 GitHub Secrets。
 
 - **定時提醒**（吃藥時間、回診提醒）：2026-07-01 的天馬行空發想裡提到，但故意沒做，因為需要：
