@@ -20,9 +20,22 @@ export const ALERT_WEBHOOK_TIMEOUT_MS = 3_000
 // Discord content 上限 2000 字元；告警摘要本來就短，截斷只是避免超長時整則被對方拒收。
 const ALERT_WEBHOOK_MAX_CHARS = 1_900
 
-// 只要任一通道有設定就算「有告警通道」；金絲雀用它判斷是否該記 channel_unconfigured。
+// 統一驗證並解析備援 webhook URL（拒絕非 HTTPS、帳密與畸形網址），讓 hasAlertChannel 與 postWebhookAlert 行為一致。
+const parseWebhookUrl = (raw?: string): URL | null => {
+  const trimmed = raw?.trim()
+  if (!trimmed) return null
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password) return null
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+// 只要任一有效通道有設定就算「有告警通道」；金絲雀用它判斷是否該記 channel_unconfigured。
 export const hasAlertChannel = (env: Env): boolean =>
-  Boolean(env.ALERT_LINE_USER_ID || env.ALERT_WEBHOOK_URL?.trim())
+  Boolean(env.ALERT_LINE_USER_ID?.trim() || parseWebhookUrl(env.ALERT_WEBHOOK_URL))
 
 // 外層再加一道硬性期限保護：就算底層被測試替換成未理會 AbortSignal 的實作，LINE 推播卡死也不會無限期拖住額度降級或備援切換。
 const pushLineAlert = async (text: string, env: Env): Promise<boolean> => {
@@ -62,10 +75,11 @@ const pushLineAlert = async (text: string, env: Env): Promise<boolean> => {
 // 這樣不需要再多一個「webhook 類型」設定。
 // URL 本身含有寫入權杖，所以任何 log 都只記狀態碼，絕不記 URL。
 const postWebhookAlert = async (text: string, env: Env): Promise<boolean> => {
-  const url = env.ALERT_WEBHOOK_URL?.trim()
-  if (!url) return false
-  // 只接受 https：避免設定打錯（例如漏了 scheme）時把告警明文送去奇怪的地方；不合法就記一筆讓人發現。
-  if (!url.startsWith("https://")) {
+  const rawUrl = env.ALERT_WEBHOOK_URL?.trim()
+  if (!rawUrl) return false
+  // 透過 new URL 驗證僅接受無帳密的 https 網址，並禁用 redirect 以避免 3xx 降級成 http 或跳轉至內部位址。
+  const parsedUrl = parseWebhookUrl(rawUrl)
+  if (!parsedUrl) {
     safeLog({ type: "alert_webhook_invalid_url" })
     return false
   }
@@ -77,13 +91,17 @@ const postWebhookAlert = async (text: string, env: Env): Promise<boolean> => {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), ALERT_WEBHOOK_TIMEOUT_MS)
   try {
-    const response = await fetch(url, {
+    const response = await fetch(parsedUrl.toString(), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text: body, content: body }),
+      redirect: "error",
       signal: controller.signal
     })
-    safeLog({ type: "alert_webhook_sent", status: response.status })
+    safeLog({
+      type: response.ok ? "alert_webhook_sent" : "alert_webhook_failed",
+      status: response.status
+    })
     return response.ok
   } catch {
     safeLog({ type: "alert_webhook_failed" })
@@ -103,7 +121,6 @@ export const sendAlert = async (summary: string, env: Env): Promise<boolean> => 
   if (await pushLineAlert(text, env)) return true
   return postWebhookAlert(text, env)
 }
-
 export const ALERT_THROTTLE_SECONDS = 15 * 60
 const ALERT_THROTTLE_KEY_PREFIX = "alert-throttle:"
 
