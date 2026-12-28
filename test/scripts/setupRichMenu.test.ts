@@ -315,4 +315,19 @@ describe("LINE Rich Menu API helpers", () => {
       deletedIds: []
     })
   })
+
+  it("--delete 搭配 --dry-run 時不發出刪除請求，僅列出預計刪除的 ID", async () => {
+    const { execFileSync } = await import("node:child_process")
+    const output = execFileSync(
+      process.execPath,
+      ["--import", "tsx", "scripts/setup-rich-menu.ts", "--delete=rm-target-1", "--dry-run"],
+      {
+        cwd: process.cwd(),
+        env: { ...process.env, LINE_CHANNEL_ACCESS_TOKEN: "dummy-token-for-dry-run" },
+        encoding: "utf8"
+      }
+    )
+    expect(output).toContain("dry-run 未實際刪除")
+    expect(output).toContain("rm-target-1")
+  })
 })

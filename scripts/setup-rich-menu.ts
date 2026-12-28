@@ -457,6 +457,14 @@ const main = async (): Promise<void> => {
   }
 
   if (parsed.mode === "delete") {
+    // 尊重 --dry-run，避免維運者測試刪除指令時誤刪線上預設 Rich Menu。
+    if (parsed.dryRun) {
+      console.log("以下 Rich Menu 符合刪除條件（dry-run 未實際刪除）：")
+      for (const id of parsed.deleteIds) {
+        console.log(`- ${id}`)
+      }
+      return
+    }
     for (const id of parsed.deleteIds) {
       await deleteRichMenu(id, token)
       console.log(`已刪除 Rich Menu：${id}`)
