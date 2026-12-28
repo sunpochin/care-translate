@@ -167,8 +167,18 @@ const STANDALONE_HALF_UNIT_PATTERN = new RegExp(`半\\s*${HALF_FOLLOW_UNITS}`, "
 const parseChineseNumeral = (raw: string): number | null => {
   const chars = [...raw]
   if (chars.length === 0) return null
-  // 沒有單位字的連續數字（常見於年份「二〇二六」）是逐位寫法，不是相加。
+  // 沒有單位字的連續數字（常見於年份「二〇二六」）是逐位寫法，但「兩三」「一兩」「三四」這類口語連寫
+  // 在藥袋上通常是概數區間（2–3 顆、1–2 天），不是 23 或 12；含「兩／两」或兩字相鄰遞增寫法一律保守排除。
   if (chars.length > 1 && chars.every((ch) => ch in CHINESE_DIGITS)) {
+    if (chars.some((ch) => ch === "兩" || ch === "两")) return null
+    const [c0, c1] = chars
+    if (chars.length === 2 && c0 !== undefined && c1 !== undefined) {
+      const first = CHINESE_DIGITS[c0]
+      const second = CHINESE_DIGITS[c1]
+      if (first !== undefined && second !== undefined && first >= 1 && second === first + 1) {
+        return null
+      }
+    }
     return Number(chars.map((ch) => CHINESE_DIGITS[ch]).join(""))
   }
   let total = 0

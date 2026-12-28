@@ -450,4 +450,18 @@ describe("photoGuard（Issue #72）", () => {
       expect(applyPhotoGuard(valid, FALLBACK).failureType, valid).toBeUndefined()
     }
   })
+
+  it("中文概數區間（如兩三顆、一兩天、三四小時）不得串接成 23／12／34 放行錯誤劑量", () => {
+    const approxRanges = [
+      { raw: "每次兩三顆", trans: "23 tablet sekali minum", sum: "每次 23 顆" },
+      { raw: "休息一兩天", trans: "Istirahat 12 hari", sum: "休息 12 天" },
+      { raw: "間隔三四小時", trans: "Tiap 34 jam", sum: "間隔 34 小時" },
+      { raw: "每次一二顆", trans: "12 tablet sekali minum", sum: "每次 12 顆" }
+    ]
+    for (const c of approxRanges) {
+      const res = applyPhotoGuard(buildText(c.raw, c.trans, c.sum, "無"), FALLBACK)
+      expect(res.failureType, c.raw).toBe("number_mismatch")
+      expect(res.mismatchedSections, c.raw).toEqual(["summary", "translation"])
+    }
+  })
 })
