@@ -22,7 +22,7 @@
 | 陌生人一對一私訊被擋下時的「請到群組使用」提示（涵蓋貼圖等所有訊息種類） | `src/webhook/groupOnlyHint.ts`（判斷與送出）、`src/line/eventParser.ts` 的 `parseMessageEventSources`、`src/webhook/messages.ts` 的 `GROUP_ONLY_HINT_MESSAGE` | `test/webhook/groupOnlyHint.test.ts`、`test/routes/webhook.test.ts`、`test/line/eventParser.test.ts` |
 | 文字訊息翻譯流程 | `src/webhook/textHandler.ts` → `src/translate/providerRouter.ts` | `test/webhook/textHandler.test.ts` |
 | 語音轉錄＋翻譯流程 | `src/webhook/audioHandler.ts`、`src/translate/audioReply.ts` | `test/webhook/audioHandler.test.ts`、`test/translate/audioReply.test.ts` |
-| 照片 OCR／辨識流程 | `src/webhook/photoHandler.ts` | `test/webhook/photoHandler.test.ts` |
+| 照片 OCR／辨識流程與重點分區 Flex Card | `src/webhook/photoHandler.ts`、`src/translate/photoGuard.ts`（四段解析、模糊重拍判斷、劑量／時間重點抽取與數字守門）、`src/line/flexMessage.ts` 的 `buildPhotoRecognitionFlexMessage`（含純文字 fallback） | `test/webhook/photoHandler.test.ts`、`test/translate/photoGuard.test.ts`、`test/line/flexMessage.test.ts` |
 | `/用量` `/加值` `/訂閱` `/說明` 等指令 | `src/webhook/textCommands.ts`、`src/line/flexMessage.ts` | `test/webhook/textCommands.test.ts`、`test/line/flexMessage.test.ts` |
 | 新增／調整翻譯 provider（Gemini、OpenAI…） | `src/translate/provider.ts`（契約）、`src/translate/providers/*.ts`（adapter）、`src/translate/providerRouter.ts`（選路＋fallback） | `test/translate/provider*.test.ts`、`test/translate/providers/*.test.ts` |
 | Gemini／OpenAI 實際 API 呼叫、prompt | `src/gemini/client.ts`、`src/gemini/prompt.ts`、`src/openai/client.ts` | `test/gemini/*.test.ts`、`test/openai/client.test.ts` |

@@ -6,6 +6,31 @@ import { describe, it, expect, vi, afterEach } from "vitest"
 import app from "../../src/index"
 import { TEST_ENV, signBody, createExecutionContext, createMockD1 } from "../helpers/webhook"
 
+const isReplyUrl = (call: unknown[]): boolean =>
+  typeof call[0] === "string" && call[0].includes("message/reply")
+
+const isPushUrl = (call: unknown[]): boolean =>
+  typeof call[0] === "string" && call[0].includes("message/push")
+
+const parseCallJsonBody = (call: unknown[] | undefined): Record<string, unknown> => {
+  const init = call?.[1]
+  if (typeof init !== "object" || init === null || !("body" in init)) return {}
+  if (typeof init.body !== "string") return {}
+  const parsed: unknown = JSON.parse(init.body)
+  return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+    ? Object.fromEntries(Object.entries(parsed))
+    : {}
+}
+
+const getFirstMessage = (body: Record<string, unknown>): Record<string, unknown> => {
+  const messages = body.messages
+  if (!Array.isArray(messages) || messages.length === 0) return {}
+  const first: unknown = messages[0]
+  return typeof first === "object" && first !== null && !Array.isArray(first)
+    ? Object.fromEntries(Object.entries(first))
+    : {}
+}
+
 describe("POST /webhook 照片訊息", () => {
   afterEach(() => {
     vi.unstubAllGlobals()
@@ -87,10 +112,427 @@ describe("POST /webhook 照片訊息", () => {
       (call[0] as string).includes("message/reply")
     )
     const lineBody = JSON.parse((lineCallArgs![1] as RequestInit).body as string)
-    expect(lineBody.messages[0].text).toContain("辨識原文：")
-    expect(lineBody.messages[0].text).toContain("印尼文翻譯：")
-    expect(lineBody.messages[0].text).toContain("中文摘要：")
-    expect(lineBody.messages[0].text).toContain("需要確認的地方：")
+    expect(lineBody.messages[0].type).toBe("flex")
+    expect(lineBody.messages[0].altText).toContain("藥袋／文件辨識結果")
+    const cardJson = JSON.stringify(lineBody.messages[0].contents)
+    expect(cardJson).toContain("每日三次，一次一顆")
+    expect(cardJson).toContain("3 kali sehari, 1 tablet setiap kali")
+    expect(cardJson).toContain("一天吃三次藥，一次一顆")
+    expect(cardJson).toContain("需要確認的地方：無")
+    expect(cardJson).toContain("服藥劑量／時間重點")
+  })
+
+  it("renders a top urgent warning block inside the Flex Card when structured photo output contains a danger signal", async () => {
+    const photoBytes = new Uint8Array([1, 2, 3])
+    const fetchSpy = vi.fn().mockImplementation((url: string) => {
+      if (url.includes("api-data.line.me")) {
+        return Promise.resolve({
+          ok: true,
+          headers: new Map([["content-type", "image/jpeg"]]),
+          arrayBuffer: async () => photoBytes.buffer
+        })
+      }
+      if (url.includes("generativelanguage.googleapis.com")) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: "辨識原文：\n血壓 210/120，阿公胸悶\n\n印尼文翻譯：\nTekanan darah 210/120, kakek sesak dada\n\n中文摘要：\n血壓 210/120 胸悶\n\n需要確認的地方：\n請立即確認"
+                    }
+                  ]
+                }
+              }
+            ]
+          })
+        })
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) })
+    })
+    vi.stubGlobal("fetch", fetchSpy)
+    const { ctx, waitForBackgroundTasks } = createExecutionContext()
+
+    const rawBody = JSON.stringify({
+      destination: "x",
+      events: [
+        {
+          type: "message",
+          replyToken: "reply-token-danger-flex",
+          source: { type: "user", userId: "U1" },
+          message: { type: "image", id: "photo-msg-danger-flex" }
+        }
+      ]
+    })
+    const signature = await signBody(rawBody)
+
+    const response = await app.request(
+      "/webhook",
+      {
+        method: "POST",
+        headers: { "x-line-signature": signature, "Content-Type": "application/json" },
+        body: rawBody
+      },
+      { ...TEST_ENV, EMERGENCY_CONTACT: "0912-345-678" },
+      ctx
+    )
+
+    expect(response.status).toBe(200)
+    await waitForBackgroundTasks()
+
+    const lineCallArgs = fetchSpy.mock.calls.find(isReplyUrl)
+    const firstMessage = getFirstMessage(parseCallJsonBody(lineCallArgs))
+    expect(firstMessage.type).toBe("flex")
+    expect(firstMessage.altText).toContain("🚨 緊急提醒｜")
+    const cardJson = JSON.stringify(firstMessage.contents)
+    expect(cardJson).toContain("這可能需要立即聯絡家人或醫療人員。")
+    expect(cardJson).toContain("0912-345-678")
+  })
+
+  it("falls back to plain text when a structured photo output asks the user to retake a blurry photo", async () => {
+    const photoBytes = new Uint8Array([1, 2, 3])
+    const fetchSpy = vi.fn().mockImplementation((url: string) => {
+      if (url.includes("api-data.line.me")) {
+        return Promise.resolve({
+          ok: true,
+          headers: new Map([["content-type", "image/jpeg"]]),
+          arrayBuffer: async () => photoBytes.buffer
+        })
+      }
+      if (url.includes("generativelanguage.googleapis.com")) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: "辨識原文：\n無法辨識\n\n印尼文翻譯：\nTidak dapat membaca teks karena foto buram.\n\n中文摘要：\n照片模糊無法辨識\n\n需要確認的地方：\n照片不清楚，請重新拍攝更清楚、對焦正確的照片再傳一次"
+                    }
+                  ]
+                }
+              }
+            ]
+          })
+        })
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) })
+    })
+    vi.stubGlobal("fetch", fetchSpy)
+    const { ctx, waitForBackgroundTasks } = createExecutionContext()
+
+    const rawBody = JSON.stringify({
+      destination: "x",
+      events: [
+        {
+          type: "message",
+          replyToken: "reply-token-blurry-text",
+          source: { type: "user", userId: "U1" },
+          message: { type: "image", id: "photo-msg-blurry-text" }
+        }
+      ]
+    })
+    const signature = await signBody(rawBody)
+
+    await app.request(
+      "/webhook",
+      {
+        method: "POST",
+        headers: { "x-line-signature": signature, "Content-Type": "application/json" },
+        body: rawBody
+      },
+      TEST_ENV,
+      ctx
+    )
+    await waitForBackgroundTasks()
+
+    const lineCallArgs = fetchSpy.mock.calls.find(isReplyUrl)
+    const firstMessage = getFirstMessage(parseCallJsonBody(lineCallArgs))
+    expect(firstMessage.type).toBe("text")
+    expect(firstMessage.text).toContain("請重新拍攝更清楚、對焦正確的照片再傳一次")
+  })
+
+  it("falls back to plain text when photo content exceeds Flex safety limits and still keeps full content", async () => {
+    const longRaw = "藥袋明細".repeat(420)
+    const photoBytes = new Uint8Array([1, 2, 3])
+    const fetchSpy = vi.fn().mockImplementation((url: string) => {
+      if (url.includes("api-data.line.me")) {
+        return Promise.resolve({
+          ok: true,
+          headers: new Map([["content-type", "image/jpeg"]]),
+          arrayBuffer: async () => photoBytes.buffer
+        })
+      }
+      if (url.includes("generativelanguage.googleapis.com")) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: `辨識原文：\n${longRaw}\n\n印尼文翻譯：\nDaftar obat panjang\n\n中文摘要：\n長藥袋內容\n\n需要確認的地方：\n無`
+                    }
+                  ]
+                }
+              }
+            ]
+          })
+        })
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) })
+    })
+    vi.stubGlobal("fetch", fetchSpy)
+    const { ctx, waitForBackgroundTasks } = createExecutionContext()
+
+    const rawBody = JSON.stringify({
+      destination: "x",
+      events: [
+        {
+          type: "message",
+          replyToken: "reply-token-oversize-text",
+          source: { type: "user", userId: "U1" },
+          message: { type: "image", id: "photo-msg-oversize-text" }
+        }
+      ]
+    })
+    const signature = await signBody(rawBody)
+
+    await app.request(
+      "/webhook",
+      {
+        method: "POST",
+        headers: { "x-line-signature": signature, "Content-Type": "application/json" },
+        body: rawBody
+      },
+      TEST_ENV,
+      ctx
+    )
+    await waitForBackgroundTasks()
+
+    const lineCallArgs = fetchSpy.mock.calls.find(isReplyUrl)
+    const firstMessage = getFirstMessage(parseCallJsonBody(lineCallArgs))
+    expect(firstMessage.type).toBe("text")
+    expect(firstMessage.text).toContain(longRaw)
+  })
+
+  it("retries with plain text and still charges once when LINE rejects the Flex Card payload", async () => {
+    const photoBytes = new Uint8Array([1, 2, 3])
+    let replyAttempt = 0
+    const fetchSpy = vi.fn().mockImplementation((url: string) => {
+      if (url.includes("api-data.line.me")) {
+        return Promise.resolve({
+          ok: true,
+          headers: new Map([["content-type", "image/jpeg"]]),
+          arrayBuffer: async () => photoBytes.buffer
+        })
+      }
+      if (url.includes("generativelanguage.googleapis.com")) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: "辨識原文：\n500mg，飯後服用\n\n印尼文翻譯：\n500mg, sesudah makan\n\n中文摘要：\n500mg 飯後\n\n需要確認的地方：\n無"
+                    }
+                  ]
+                }
+              }
+            ]
+          })
+        })
+      }
+      if (url.includes("message/reply")) {
+        replyAttempt += 1
+        return Promise.resolve(replyAttempt === 1 ? { ok: false, status: 400 } : { ok: true })
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) })
+    })
+    vi.stubGlobal("fetch", fetchSpy)
+    const { ctx, waitForBackgroundTasks } = createExecutionContext()
+    const { db, prepareCalls, bindCalls } = createMockD1()
+
+    const rawBody = JSON.stringify({
+      destination: "x",
+      events: [
+        {
+          type: "message",
+          replyToken: "reply-token-flex-400",
+          source: { type: "user", userId: "U1" },
+          message: { type: "image", id: "photo-msg-flex-400" }
+        }
+      ]
+    })
+    const signature = await signBody(rawBody)
+
+    await app.request(
+      "/webhook",
+      {
+        method: "POST",
+        headers: { "x-line-signature": signature, "Content-Type": "application/json" },
+        body: rawBody
+      },
+      { ...TEST_ENV, DB: db, ALERT_LINE_USER_ID: "U-dev" },
+      ctx
+    )
+    await waitForBackgroundTasks()
+
+    const replyCalls = fetchSpy.mock.calls.filter(isReplyUrl)
+    expect(replyCalls).toHaveLength(2)
+    expect(getFirstMessage(parseCallJsonBody(replyCalls[0])).type).toBe("flex")
+    const fallbackMessage = getFirstMessage(parseCallJsonBody(replyCalls[1]))
+    expect(fallbackMessage.type).toBe("text")
+    expect(fallbackMessage.text).toContain("500mg，飯後服用")
+
+    // Fallback 成功送達就不該發失敗推播告警，並照常扣量一次。
+    const pushCalls = fetchSpy.mock.calls.filter(isPushUrl)
+    expect(pushCalls).toHaveLength(0)
+
+    const insertIndex = prepareCalls.findIndex((sql) =>
+      sql.includes("INSERT OR IGNORE INTO usage_events")
+    )
+    expect(insertIndex).toBeGreaterThanOrEqual(0)
+    expect(bindCalls[insertIndex]).toEqual([
+      "U1:photo:photo-msg-flex-400",
+      "U1",
+      5,
+      "photo",
+      "gemini"
+    ])
+  })
+
+  it("shows mismatch warning in the Flex Card and still charges when summary numbers mismatch raw text", async () => {
+    const photoBytes = new Uint8Array([1, 2, 3])
+    const fetchSpy = vi.fn().mockImplementation((url: string) => {
+      if (url.includes("api-data.line.me")) {
+        return Promise.resolve({
+          ok: true,
+          headers: new Map([["content-type", "image/jpeg"]]),
+          arrayBuffer: async () => photoBytes.buffer
+        })
+      }
+      if (url.includes("generativelanguage.googleapis.com")) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: "辨識原文：\n每次 500mg，飯後服用\n\n印尼文翻譯：\n500mg sesudah makan\n\n中文摘要：\n每次 50mg\n\n需要確認的地方：\n無"
+                    }
+                  ]
+                }
+              }
+            ]
+          })
+        })
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) })
+    })
+    vi.stubGlobal("fetch", fetchSpy)
+    const { ctx, waitForBackgroundTasks } = createExecutionContext()
+    const { db, prepareCalls } = createMockD1()
+
+    const rawBody = JSON.stringify({
+      destination: "x",
+      events: [
+        {
+          type: "message",
+          replyToken: "reply-token-mismatch-flex",
+          source: { type: "user", userId: "U1" },
+          message: { type: "image", id: "photo-msg-mismatch-flex" }
+        }
+      ]
+    })
+    const signature = await signBody(rawBody)
+
+    await app.request(
+      "/webhook",
+      {
+        method: "POST",
+        headers: { "x-line-signature": signature, "Content-Type": "application/json" },
+        body: rawBody
+      },
+      { ...TEST_ENV, DB: db },
+      ctx
+    )
+    await waitForBackgroundTasks()
+
+    const lineCallArgs = fetchSpy.mock.calls.find(isReplyUrl)
+    const firstMessage = getFirstMessage(parseCallJsonBody(lineCallArgs))
+    expect(firstMessage.type).toBe("flex")
+    expect(firstMessage.altText).toContain("⚠️ 數字需確認｜")
+    const cardJson = JSON.stringify(firstMessage.contents)
+    expect(cardJson).toContain("摘要中的數字與辨識原文不一致")
+    expect(cardJson).not.toContain("每次 50mg")
+    expect(prepareCalls.some((sql) => sql.includes("INSERT OR IGNORE INTO usage_events"))).toBe(
+      true
+    )
+  })
+
+  it("falls back to plain text and does not charge when required photo sections are missing", async () => {
+    const photoBytes = new Uint8Array([1, 2, 3])
+    const fetchSpy = vi.fn().mockImplementation((url: string) => {
+      if (url.includes("api-data.line.me")) {
+        return Promise.resolve({
+          ok: true,
+          headers: new Map([["content-type", "image/jpeg"]]),
+          arrayBuffer: async () => photoBytes.buffer
+        })
+      }
+      if (url.includes("generativelanguage.googleapis.com")) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            candidates: [{ content: { parts: [{ text: "辨識原文：\n500mg" }] } }]
+          })
+        })
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) })
+    })
+    vi.stubGlobal("fetch", fetchSpy)
+    const { ctx, waitForBackgroundTasks } = createExecutionContext()
+    const { db, prepareCalls } = createMockD1()
+
+    const rawBody = JSON.stringify({
+      destination: "x",
+      events: [
+        {
+          type: "message",
+          replyToken: "reply-token-missing-flex",
+          source: { type: "user", userId: "U1" },
+          message: { type: "image", id: "photo-msg-missing-flex" }
+        }
+      ]
+    })
+    const signature = await signBody(rawBody)
+
+    await app.request(
+      "/webhook",
+      {
+        method: "POST",
+        headers: { "x-line-signature": signature, "Content-Type": "application/json" },
+        body: rawBody
+      },
+      { ...TEST_ENV, DB: db },
+      ctx
+    )
+    await waitForBackgroundTasks()
+
+    const lineCallArgs = fetchSpy.mock.calls.find(isReplyUrl)
+    const firstMessage = getFirstMessage(parseCallJsonBody(lineCallArgs))
+    expect(firstMessage.type).toBe("text")
+    expect(firstMessage.text).toContain("無法辨識這張照片")
+    expect(prepareCalls.some((sql) => sql.includes("usage_events"))).toBe(false)
   })
 
   it("appends the danger warning for photo messages whose recognized content contains a danger keyword", async () => {
@@ -629,8 +1071,10 @@ describe("POST /webhook 照片訊息", () => {
         (call[0] as string).includes("message/reply")
       )
       const lineBody = JSON.parse((lineCallArgs![1] as RequestInit).body as string)
-      expect(lineBody.messages[0].text).toContain("辨識原文：")
-      expect(lineBody.messages[0].text).toContain("印尼文翻譯：")
+      expect(lineBody.messages[0].type).toBe("flex")
+      const cardJson = JSON.stringify(lineBody.messages[0].contents)
+      expect(cardJson).toContain("每日三次，一次一顆")
+      expect(cardJson).toContain("3 kali sehari")
     })
 
     it("processes the stored photo when receiving the Indonesian command 'baca gambar terbaru'", async () => {
@@ -716,8 +1160,10 @@ describe("POST /webhook 照片訊息", () => {
         (call[0] as string).includes("message/reply")
       )
       const lineBody = JSON.parse((lineCallArgs![1] as RequestInit).body as string)
-      expect(lineBody.messages[0].text).toContain("辨識原文：")
-      expect(lineBody.messages[0].text).toContain("印尼文翻譯：")
+      expect(lineBody.messages[0].type).toBe("flex")
+      const cardJson = JSON.stringify(lineBody.messages[0].contents)
+      expect(cardJson).toContain("每日三次，一次一顆")
+      expect(cardJson).toContain("3 kali sehari")
     })
 
     it("replies with a fallback message if command is sent but no image is stored", async () => {
