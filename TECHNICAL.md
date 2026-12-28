@@ -744,6 +744,24 @@ To improve usability for employers and Indonesian caregivers, system commands us
 - **Use one cheap model for all tasks**: rejected because audio transcription and photo OCR have higher safety risk than short text translation.
 - **Replace every Gemini path at once**: rejected because the reported quality gap is limited to text translation; changing audio and photo together would enlarge the safety and rollback surface without evidence.
 
+## Nuxt 3 公開唯讀 AI 照護評測與安全基準面板（`apps/eval-viewer`，Issue #10）
+
+為了讓維護者、母語抽查者與外部審查者不必翻閱數千行 JSON 或本機 CLI log 就能檢驗翻譯品質與安全防線，在 `apps/eval-viewer/` 新增以 **Nuxt 3 + Vue 3 (`<script setup lang="ts">`) + Tailwind CSS + Vitest** 建置的純靜態（SSG）互動式儀表板。
+
+### 核心設計決策
+
+- **最小權限同構共用（Single Source of Truth without Worker Type Bleed）**：`apps/eval-viewer/nuxt.config.ts` 與 `vitest.config.ts` 只透過三個窄別名（`@care-benchmark-rules` → `scripts/benchmarkRules.ts`、`@care-safety-guard` → `src/translate/safetyGuard.ts`、`@care-fixtures` → `scripts/fixtures`）對接零外部依賴的純 TypeScript 規則模組與全虛構語料。前端在瀏覽器直接執行與線上 Worker 完全同源的 `runHardChecks()` 與 `detectDangerSignals()`，題庫或規則一改，面板與測試自動同步；同時將根目錄 Cloudflare Worker 專屬的 D1／KV 全域型別隔絕於瀏覽器 DOM `tsconfig` 之外。
+- **三層評測指標強制分離（Anti-Misuse Metric Hierarchy）**：`apps/eval-viewer/utils/reportMetrics.ts` 嚴格實作 `docs/quality/care-translation-benchmark.md` 第 3 節防誤用規範——Tier 1 硬性 PASS 率、Tier 2 獨立風格通過率、Tier 3 照護語氣 0–2 分量尺分開呈現，且 Tier 3 **只採計 `hardPass === true` 的句子**，避免流暢客氣但翻錯吃藥對象或丟失否定詞的危險譯文拉高平均分。
+- **誠實標示內建示範快照 ＋ 純前端記憶體匯入真實報告**：公開 repo 不提交非決定性的 `scripts/out/benchmark-*.json`；面板預設載入明確標註 `isDemoSnapshot: true` 的示範對照快照（其硬性檢查結果仍由 `runHardChecks()` 對代表性誤譯輸出即時運算，而非手寫假布林），並支援透過檔案選擇或拖曳在瀏覽器記憶體解析本機 `benchmark-translation.ts` 產出的 JSON 報告。匯入驗證失敗時保留前一份有效報告不清空畫面；SSR 預渲染階段每次建立獨立唯讀 store，避免跨請求單例狀態污染。
+- **與線上 Worker 執行期完全隔離**：`wrangler` 僅打包 `src/index.ts`，根目錄 `vitest.config.ts` 明確限定 `include: ["test/**/*.test.ts"]`，`.github/workflows/ci.yml` 以獨立平行 job 驗證 `apps/eval-viewer` 的 `typecheck`、`vitest` 與 `nuxt generate`，對第一線看護使用的 LINE Bot 零執行期風險。
+
+### Rejected Alternatives
+
+- **另開獨立 repo 複製 `benchmarkRules.ts`、`safetyGuard.ts` 與 JSON 語料**：一旦主 repo 修補危險訊號正則（如 PR #86 數值解析與填充詞抑制）或新增題目，展示面板就會與真實防護邏輯脫節漂移。
+- **將整個 repository 根目錄掛為單一 `@care-root` 別名**：Nuxt 會將別名指向的整個目錄納入 `.nuxt/tsconfig.json` 的 `include`，導致 `vue-tsc` 把 `src/db/*` 與 `test/*` 的 Cloudflare `D1Database`／`KVNamespace` 全域型別捲入前端 DOM 檢查並報錯，也破壞前端不應碰觸後端資料庫層的邊界。
+- **在公開面板內直接串接 OpenAI／Gemini API 做即時翻譯沙盒**：公開前端暴露金鑰或代理端點會帶來濫用扣費與資安風險；決定性硬性規則（`runHardChecks`）與危險訊號守門（`detectDangerSignals`）本來就是純本地同步運算，在瀏覽器端 0ms 執行更能凸顯本專案「安全守門不依賴 LLM」的架構特質。
+- **合併硬性通過率與語氣分為單一加權總分（Leaderboard Score）**：違反 Benchmark 規格第 3 節——照護情境中一句意思相反但語氣滿分的譯文是安全事故，不是部分得分。
+
 ## 隱私遮罩、金鑰標頭化與 Webhook 去重硬化
 
 1. **LINE ID log 遮罩（`src/privacy/logGuard.ts`、`src/webhook/eventAccess.ts`、`src/auth/quota.ts`）**：
@@ -777,4 +795,3 @@ To improve usability for employers and Indonesian caregivers, system commands us
 - **單一總預算 `AbortController`＋最低剩餘嘗試門檻（不每次重試重置 15 秒）**：若 429/503 重試每次重新計時 15 秒，兩次重試最壞可拖到 45 秒以上，直接超過 `waitUntil` 視窗與 `replyToken` 效期；共用單一 `deadline` 並在等退避前檢查是否還有至少 `3s`，才能同時保留首輪完整 15 秒與避免發出注定被秒砍的重試。
 - **`ReadableStream` 邊讀邊算上限（不只檢查 `Content-Length`）**：chunked 傳輸可能沒有 `Content-Length` 或標頭不可信；邊讀邊累計並在超限時立即 `reader.cancel()`，可避免大檔把 Worker 128 MB 記憶體吃光才拒絕。
 - **尚未強制總串接 push fallback**：本次不更動 `audioHandler` / `photoHandler` 回覆機制，保持既有的 `replyToken` 行為與雙語錯誤文案不變，降低跨 handler 改動風險。
-
