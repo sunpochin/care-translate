@@ -171,18 +171,19 @@ const ASCII_DOSE_UNITS =
 // 避免「點一下」「每次點五下」「餐點一份」「甜點一份」「點五秒」「點五噴」被誤判成 0.1／0.5。
 const CHINESE_LEADING_DECIMAL_UNITS = `(?:毫克|公克|毫升|微克|公升|公斤|公分|公尺|毫米|湯匙|茶匙|小匙|大匙|小包|大包|單位|膠囊|[顆粒錠片包袋匙量劑丸貼倍升克]|${ASCII_DOSE_UNITS}|[%％‰])`
 const CHINESE_LEADING_DECIMAL_PATTERN = new RegExp(
-  `(?<![${CHINESE_NUMERAL_CHARS}\\d０-９重缺優特論視焦要賣買看考難熱亮起終地站據節試晚早吃喝多少清盤痛快補紅間慢再先這那加留斑白差黑黃癢輕餐甜糕午有])[點点]\\s*([${CHINESE_NUMERAL_CHARS}]+)(?![${CHINESE_NUMERAL_CHARS}])(?=[ \\t]*${CHINESE_LEADING_DECIMAL_UNITS})`,
+  `(?<![${CHINESE_NUMERAL_CHARS}\\d０-９重缺優特論視焦要賣買看考難熱亮起終地站據節試晚早吃喝多少清盤痛快補紅間慢再先這那加留斑白差黑黃癢輕餐甜糕午])[點点]\\s*([${CHINESE_NUMERAL_CHARS}]+)(?![${CHINESE_NUMERAL_CHARS}])(?=[ \\t]*${CHINESE_LEADING_DECIMAL_UNITS})`,
   "g"
 )
-// 混寫「阿拉伯數字＋點＋中文小數數位」（如「0 點五毫克」「0 點兩毫克」「1點五毫克」「3 點二五毫克」「0 點五％」），
-// 一併納入異常前導（1.5 點五）與異常尾段（1點二點三／1點二又二分之一／0點五分之二／0 點五十）以便原子遮罩，
+// 混寫「阿拉伯數字＋點＋中文小數數位」（如「0 點五毫克」「0 點兩毫克」「1點五毫克」「3 點二五毫克」「0 點五％」「0 點五 persen」），
+// 一併納入異常多分隔／全形分隔前導（1,000.5／1.2.3／1.5..2／1．5／1，000）與異常尾段（1點二點三／又／分之／0 點五十）以便原子遮罩，
 // 必須於純阿拉伯與純中文擷取之前先處理，否則會漏出 0／1 或放行 10×–100× 過量「5」「50」。
 const MIXED_ARABIC_CHINESE_DECIMAL_PATTERN = new RegExp(
-  `(?<![\\d０-９])([\\d０-９]+(?:[.,][\\d０-９]+)?)\\s*[點点]\\s*([${CHINESE_NUMERAL_CHARS}]+(?:\\s*(?:[點点]|分\\s*之|又)\\s*[${CHINESE_NUMERAL_CHARS}]+)*)(?:[ \\t]*([%％‰]))?`,
-  "g"
+  `(?<![\\d０-９.,．，])([\\d０-９]+(?:[.,．，]+[\\d０-９]+)*)\\s*[點点]\\s*([${CHINESE_NUMERAL_CHARS}]+(?:\\s*(?:[點点]|分\\s*之|又)\\s*[${CHINESE_NUMERAL_CHARS}]+)*)(?:[ \\t]*([%％‰]|persen(?![a-zA-Z])))?`,
+  "gi"
 )
-// 排除「分鐘」（時長）與「分次／分散／分開／分配／分劑／分別」（給藥方式），避免「1 點五分次」被誤判為鐘點 1:05。
-const MINUTE_SUFFIX_AFTER_PATTERN = /^[ \t]*分(?![ \t]*(?:之|鐘|次|散|開|开|配|劑|剂|服|別|别))/
+// 排除「分鐘」（時長）與「分次／分散／分開／分配／分劑／分別／分包／分組／分兩次」等給藥分割詞，避免「1 點五分次／分包」誤判為鐘點。
+const MINUTE_SUFFIX_AFTER_PATTERN =
+  /^[ \t]*分(?![ \t]*(?:之|鐘|次|散|開|开|配|劑|剂|服|別|别|包|組|组|批|兩|两|二|三|四|五|六|七|八|九|十|\d))/
 // 先略過尾端水平空白再切固定長度尾段，避免 Step 5 對整段 before 反覆跑尾錨正則造成 O(N^2)，
 // 也避免「早上       1 點二」因空白過多而切掉時段前綴。
 const getTrimmedTail = (source: string, offset: number, maxLen: number): string => {
@@ -190,27 +191,23 @@ const getTrimmedTail = (source: string, offset: number, maxLen: number): string 
   while (end > 0 && (source[end - 1] === " " || source[end - 1] === "\t")) end--
   return source.slice(Math.max(0, end - maxLen), end)
 }
-// 模組層級快取與精確空白跳過：不使用固定 16 字元視窗，避免「四 分   ...   之 一顆半」截斷「分」而漏擋 6× 過量；
+type PrecedingConnectorKind = "fraction_or_mixed" | "dot" | "numeral" | null
+// 精確跳過空白判斷前導連接詞，不使用固定視窗以免「四 分   ...   之 一顆半／點五毫克」截斷「分」；
 // 因每段匹配都以非空白字元起頭，同一段空白在單一步驟最多掃描一次，攤銷時間仍為 O(N)。
-const hasPrecedingConnector = (
-  source: string,
-  offset: number,
-  allowBareNumeral: boolean
-): boolean => {
+const getPrecedingConnectorKind = (source: string, offset: number): PrecedingConnectorKind => {
   let end = offset
   while (end > 0 && /\s/.test(source[end - 1] ?? "")) end--
-  if (end === 0) return false
+  if (end === 0) return null
   const last = source[end - 1] ?? ""
-  if (last === "又" || (!allowBareNumeral && (last === "點" || last === "点"))) return true
-  if (allowBareNumeral && (CHINESE_NUMERAL_CHAR_SET.has(last) || /[\d０-９]/.test(last))) {
-    return true
-  }
+  if (last === "又") return "fraction_or_mixed"
+  if (last === "點" || last === "点") return "dot"
   if (last === "之") {
     let prev = end - 1
     while (prev > 0 && /\s/.test(source[prev - 1] ?? "")) prev--
-    return prev > 0 && source[prev - 1] === "分"
+    return prev > 0 && source[prev - 1] === "分" ? "fraction_or_mixed" : null
   }
-  return false
+  if (CHINESE_NUMERAL_CHAR_SET.has(last) || /[\d０-９]/.test(last)) return "numeral"
+  return null
 }
 const STEP5_IDIOM_YIDIAN_BEFORE_PATTERN = /(?:有|這|那|(?<!每)[晚早]|稍|再|多|少|快|慢|喝|吃)$/
 const STEP5_IDIOM_YIXIA_BEFORE_PATTERN =
@@ -443,11 +440,13 @@ const extractMixedArabicChineseDecimals = (text: string): { keys: string[]; rema
     ) => {
       const compactFrac = fracRaw.replace(/\s+/g, "")
       const fracChars = [...compactFrac]
-      // 異常前導（如「1.5 點五毫克」「1,000 點五毫克」）、複合尾段（如「1點二點三毫克」「1點二又二分之一」
-      // 「0點五分之二」「0 點五十毫克」），或多位數含口語「兩／两」（如「0 點兩三毫克」），
-      // 整段遮罩並採 fail-closed 不吐出任何子數字，避免後續規則誤撈 5／50／0.3。
+      // 前方緊接「分之／又」（如「四 分之 1 點五毫克」）、異常前導（含多分隔／全形分隔如「1,000.5 點五」
+      // 「1.2.3 點五」「1.5..2 點一」「1．5 點五」「1，000 點五」）、複合尾段（如「1點二點三」「1點二又二分之一」
+      // 「0點五分之二」「0 點五十」），或多位數含口語「兩／两」（如「0 點兩三」），
+      // 整段遮罩並採 fail-closed 不吐出任何子數字，避免後續規則誤撈或捏造 5／50／0.3／2.1。
       if (
-        /[.,]/.test(wholeRaw) ||
+        getPrecedingConnectorKind(source, offset) === "fraction_or_mixed" ||
+        /[.,．，]/.test(wholeRaw) ||
         !fracChars.every((ch) => ch in CHINESE_DIGITS) ||
         (fracChars.length > 1 && fracChars.some((ch) => ch === "兩" || ch === "两"))
       ) {
@@ -458,7 +457,7 @@ const extractMixedArabicChineseDecimals = (text: string): { keys: string[]; rema
       const hourVal = Number(whole)
       const hasMinuteSuffix = MINUTE_SUFFIX_AFTER_PATTERN.test(after)
       const beforeTail = getTrimmedTail(source, offset, 8)
-      // 百分比（如「1 點五% 分次」「早上 1 點二％」「1 點二%瓶」）絕不是鐘點時刻，必須優先按百分比解析；
+      // 百分比（如「1 點五% 分次」「早上 1 點二％」「1 點二%瓶」「早上 1 點二 persen」）絕不是鐘點時刻，必須優先按百分比解析；
       // 鐘點（如「8點一顆」「晚上 9 點兩顆」「早上 8 點五分」）保留原字串不誤轉為 8.1／9.2／8.5：
       // 離散量詞由後續分別抽出小時與量詞數字，裸「分」則維持保守不轉小數也不額外放行分鐘數。
       const isClockLike =
@@ -480,7 +479,7 @@ const extractMixedArabicChineseDecimals = (text: string): { keys: string[]; rema
       if (!Number.isNaN(value)) {
         if (percentSuffix === "‰") {
           keys.push(makeNumberKey("percent", Number((value / 10).toPrecision(12))))
-        } else if (percentSuffix === "%" || percentSuffix === "％") {
+        } else if (percentSuffix !== undefined) {
           keys.push(makeNumberKey("percent", value))
         } else {
           keys.push(makeNumberKey("number", value))
@@ -502,7 +501,8 @@ const extractChineseNumeralKeys = (text: string): string[] => {
   remaining = remaining.replace(
     CHINESE_UNIT_PLUS_HALF_PATTERN,
     (full, numRaw: string, offset: number, source: string) => {
-      if (hasPrecedingConnector(source, offset, false)) {
+      const prevKind = getPrecedingConnectorKind(source, offset)
+      if (prevKind === "fraction_or_mixed" || prevKind === "dot") {
         return full
       }
       const base = parseSimpleChineseDecimalOrInt(numRaw)
@@ -517,7 +517,8 @@ const extractChineseNumeralKeys = (text: string): string[] => {
   remaining = remaining.replace(
     CHINESE_DIRECT_HALF_PATTERN,
     (full, numRaw: string, offset: number, source: string) => {
-      if (hasPrecedingConnector(source, offset, false)) {
+      const prevKind = getPrecedingConnectorKind(source, offset)
+      if (prevKind === "fraction_or_mixed" || prevKind === "dot") {
         return full
       }
       if (numRaw === "一") {
@@ -534,18 +535,36 @@ const extractChineseNumeralKeys = (text: string): string[] => {
   })
 
   // 4. 省略前導零的中文小數（如「每次點五毫克」→ 0.5）；
-  // 先檢查前方是否緊接數字或「分之／又」（無固定視窗截斷），避免「一 點五毫克」「四 分   之 點五毫克」被拆開。
+  // - 前方緊接數字（如「一 點五毫克」）交回 Step 5 完整解析；
+  // - 前方緊接「分之／又」（如「四 分之 點五毫克」「百分之 點五毫克」「一又 點五毫克」）必須直接遮罩為 fail-closed，
+  //   不可保留給 Step 5，否則 Step 5 會從殘段「點五毫克」抽出 5／25／5% 放行 10×–100× 過量。
   remaining = remaining.replace(
     CHINESE_LEADING_DECIMAL_PATTERN,
     (full, fracRaw: string, offset: number, source: string) => {
-      if (hasPrecedingConnector(source, offset, true)) {
+      const prevKind = getPrecedingConnectorKind(source, offset)
+      if (prevKind === "fraction_or_mixed") {
+        return " "
+      }
+      if (prevKind === "numeral") {
+        return full
+      }
+      const after = source.slice(offset + full.length)
+      // 「有點一顆」屬口語副詞，但「含有點五毫克」「還有點五毫克」與連續劑量單位（「有點五毫克」）仍須按 0.5 解析，
+      // 否則退回 Step 5 會把「五毫克」誤抽成 10× 過量 5 mg。
+      const prevChar = offset > 0 ? (source[offset - 1] ?? "") : ""
+      const prev2Char = offset > 1 ? (source[offset - 2] ?? "") : ""
+      if (
+        prevChar === "有" &&
+        prev2Char !== "含" &&
+        prev2Char !== "還" &&
+        !CONTINUOUS_DOSE_UNIT_AFTER_PATTERN.test(after)
+      ) {
         return full
       }
       const fracChars = [...fracRaw]
       if (!fracChars.every((ch) => CHINESE_DECIMAL_DIGIT_SET.has(ch))) {
         return full
       }
-      const after = source.slice(offset + full.length)
       const percentMatch = after.match(/^[ \t]*([%％‰])/)
       const percentSuffix = percentMatch?.[1]
       const fracDigits = fracChars.map((ch) => CHINESE_DIGITS[ch]).join("")
