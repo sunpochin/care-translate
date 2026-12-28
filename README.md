@@ -161,7 +161,7 @@ npx wrangler d1 execute bahasa-bot-db --remote --file=./src/db/schema.sql
 - 印尼文訊息 → 應收到繁體中文翻譯（純內容，無標題、無重複原文、無額外說明）
 - 含危險詞的訊息（例如「阿公剛剛胸痛」）→ 回覆應附加「這可能需要立即聯絡家人或醫療人員。」，若有設定 `EMERGENCY_CONTACT` 應該還會多附上那支電話號碼
 - **語音訊息**（傳中文或印尼文語音給 bot）→ 會自動偵測語音內容是中文還是印尼文，回覆該語言的逐字稿加上另一種語言的翻譯（中文語音回「中文逐字稿＋印尼文翻譯」，印尼文語音回「印尼文逐字稿＋中文翻譯」）。可先於本機帶 `GEMINI_API_KEY` 執行 `npm run verify:audio` 驗證 `scripts/fixtures/audio/` 合成語音檔，並在 LINE 實測時搭配 `wrangler tail` 觀察 `audio_content_fetch_*` 與 `gemini_call_*` checkpoint。
-- **照片訊息**（拍藥單、藥袋、回診/掛號單傳給 bot）→ 有設定 `BOT_KV` 時，先收到一則帶「Baca Teks / 讀取文字」快速回覆按鈕的訊息，按下按鈕才會真正辨識並扣量；沒有設定 `BOT_KV` 則會直接辨識。辨識完成後應收到固定格式的回覆，依序包含「辨識原文」「印尼文翻譯」「中文摘要」「需要確認的地方」四段；照片太模糊或角度不對時，回覆應該老實說看不清楚並請重新拍攝，不會捏造內容。LINE 實測時可搭配 `wrangler tail` 觀察 `photo_content_fetch_*` 與 `gemini_call_*` checkpoint。
+- **照片訊息**（拍藥單、藥袋、回診/掛號單傳給 bot）→ 有設定 `BOT_KV` 時，先收到一則帶「Baca Teks / 讀取文字」快速回覆按鈕的訊息，按下按鈕才會真正辨識並扣量；沒有設定 `BOT_KV` 則會直接辨識。辨識完成後應收到固定格式的回覆，依序包含「辨識原文」「印尼文翻譯」「中文摘要」「需要確認的地方」四段；照片太模糊或角度不對時，回覆應該老實說看不清楚並請重新拍攝，不會捏造內容。⚠️ 若修改照片 prompt 或模型，可先在本機用合成測試圖跑 `GEMINI_API_KEY=xxx npm run verify:photo` 做手動回歸驗證（不會進 `npm test` 或 CI，詳見 [scripts/fixtures/photo/README.md](scripts/fixtures/photo/README.md)）；真實照片仍建議在實機上確認。LINE 實測時可搭配 `wrangler tail` 觀察 `photo_content_fetch_*` 與 `gemini_call_*` checkpoint。
 
 ## 安全注意事項
 
@@ -206,7 +206,7 @@ Google 那邊暫時過載或超過速率限制，`src/gemini/client.ts` 已經�
 代表 `fetchPhotoContent`（`src/line/contentClient.ts`）從 LINE 的 Content API 抓照片失敗，log 會看到 `photo_content_fetch_error`（LINE 回非 200）或 `photo_content_fetch_failed`（fetch 本身丟例外）。這條路徑完全不會呼叫到 Gemini。
 
 ### 照片辨識結果格式跑掉、或漏了某一段
-照片訊息固定用 `src/gemini/prompt.ts` 的 `buildPhotoTranslationPrompt`，要求 Gemini 固定輸出「辨識原文／印尼文翻譯／中文摘要／需要確認的地方」四段。如果 Gemini 沒有照指示輸出固定格式（例如少了某一段、順序跑掉），需要靠 `wrangler tail` 看 `gemini_call_end` 之後實際送給 LINE 的內容判斷；這個功能沒有額外的程式碼去解析或校正這四段的格式，完全依賴 Gemini 照提示詞輸出。
+照片訊息固定用 `src/gemini/prompt.ts` 的 `buildPhotoTranslationPrompt`，要求 Gemini 固定輸出「辨識原文／印尼文翻譯／中文摘要／需要確認的地方」四段，並由 `src/translate/photoGuard.ts` 的 `applyPhotoGuard` 攔截缺段、順序錯、空白段或摘要數字與原文不一致。如果 Gemini 頻繁觸發守門退回 fallback，可先用 `GEMINI_API_KEY=xxx npm run verify:photo` 搭配 `scripts/fixtures/photo/` 的合成測試圖重現並檢查模型輸出，再配合 `wrangler tail` 看線上 log（`photo_guard_failed`）。
 
 ## AI 協同開發與規則架構 (AI Rule Architecture)
 

@@ -89,24 +89,31 @@ describe("openaiProvider", () => {
     expect(body.input).toContain("原始訊息：\n飯後吃半顆")
   })
 
-  it("沒有 key 時直接回 null 且不送出請求，避免空 Bearer 打出去", async () => {
+  it("沒有 key 時直接回 null、標記 not_configured 且不送出請求，避免空 Bearer 打出去", async () => {
     const fetchSpy = vi.fn()
+    const onFailure = vi.fn()
     vi.stubGlobal("fetch", fetchSpy)
 
     await expect(
       openaiProvider.translateText!(
         { mode: "zh", text: "好", logLabel: "text" },
-        { ...ENV, OPENAI_API_KEY: undefined }
+        { ...ENV, OPENAI_API_KEY: undefined },
+        { onFailure }
       )
     ).resolves.toBeNull()
     expect(fetchSpy).not.toHaveBeenCalled()
+    expect(onFailure).toHaveBeenCalledWith("not_configured")
   })
 
-  it("底層失敗時回 null 而不是 throw，讓 router 能 fallback 到 Gemini", async () => {
+  it("底層失敗時回 null 而不是 throw，並透過 onFailure 轉傳失敗類別", async () => {
+    const onFailure = vi.fn()
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 500 }))
 
     await expect(
-      openaiProvider.translateText!({ mode: "zh", text: "好", logLabel: "text" }, ENV)
+      openaiProvider.translateText!({ mode: "zh", text: "好", logLabel: "text" }, ENV, {
+        onFailure
+      })
     ).resolves.toBeNull()
+    expect(onFailure).toHaveBeenCalledWith("api_error")
   })
 })
