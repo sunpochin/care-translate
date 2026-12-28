@@ -23,7 +23,11 @@
     // 翻譯金絲雀總開關（src/ops/canary.ts）。不設定或設成其他值都視為開啟（fail-open，跟上面
     // PAYMENTS_ENABLED 方向相反，因為金絲雀只是監控，關掉不會曝露風險）。開源預設關閉以免誤報，
     // 實際上線並設定好 ALERT_LINE_USER_ID 後再改為 "true"。
-    "CANARY_ENABLED": "false"
+    "CANARY_ENABLED": "false",
+
+    // 極短窗對話上下文開關（src/translate/shortContext.ts，僅存 BOT_KV、180 秒 TTL）。
+    // 預設關閉（fail-closed），需明確設為 "true" 才會讀寫近期短句配對。
+    "SHORT_CONTEXT_ENABLED": "false"
   },
 
   // 每小時跑一次翻譯金絲雀（src/ops/canary.ts），用真實 API 確認翻譯還通，失敗時推播告警。

@@ -108,6 +108,24 @@ LINE Platform → POST /webhook (src/routes/webhook.ts)
 
 測試比照拆成 `test/routes/webhook.test.ts`（驗簽與授權）與 `test/webhook/*.test.ts`（三條流程、指令、額度扣量），共用的簽章與 D1 模擬放在 `test/helpers/webhook.ts`。搬移過程沒有修改任何斷言內容。
 
+## 極短窗對話上下文（KV 3 分鐘 TTL，可選開關）
+
+照顧者與家屬常把一句話拆成數則碎片訊息（例如「桌上有兩罐藥」接著「那罐藍色的」「飯後吃半顆」）。純單句無狀態翻譯無法辨識代名詞與省略主詞，但把完整對話永久存入資料庫又會帶來隱私留存與 token 成本問題。因此實作一個**預設關閉**的極短窗上下文模組（`src/translate/shortContext.ts`）。
+
+- **環境開關（fail-closed）**：由 `SHORT_CONTEXT_ENABLED` 控制（`src/config/env.ts` 的 `isShortContextEnabled`）；只有明確設為 `"true"`／`"1"` 才啟用，未設定、空白或拼錯一律關閉，避免未經確認就改變正式環境 prompt 或增加 KV 讀寫。
+- **儲存與生命週期**：只使用既有 Cloudflare KV（`BOT_KV`），鍵名為 `short_context:<groupId ?? userId>`（沿用 `recent_image:<chatKey>` 慣例），`expirationTtl` 固定 `180` 秒（3 分鐘），僅保留最近 `3` 則 `{ source, translation }` 短句配對；單邊超過 `500` 字或空白的訊息直接略過不寫入，也不刷新舊 TTL（因 prompt 要求中印並列，譯文會膨脹 3～5 倍，取 500 字而非更小值以避免誤丟正常照護句，同時避免截斷劑量或把大段文件塞進上下文）。
+- **隱私、計費與降級邊界**：
+  - 絕不寫入 D1。
+  - 絕不將 `chatKey`、原文、譯文、KV 內容或錯誤訊息寫入任何 log；讀寫失敗僅透過 `safeLog` 記錄 `short_context_read_failed`／`short_context_write_failed` 事件代碼。
+  - `src/webhook/textHandler.ts` 把讀寫排在斜線指令（`handleTextCommand`）、固定短句（`translateCommonPhrase`）與額度預檢之後，並僅在 `sent && translation.ok` 且 `meterUsage` 完成後寫入未附加緊急警語的 `translation.text`，避免指令／固定短句／失敗道歉／緊急警語污染指涉歷史。
+  - 語音翻譯（`audioHandler.ts`）與金絲雀（`canary.ts`）不傳入 `context`，維持完全無狀態。
+  - `BOT_KV` 缺失、JSON 損毀或讀寫拋錯時皆靜默降級為無上下文單句翻譯，不阻塞、不拋錯、不觸發告警。
+- **Prompt 邊界**：`buildTranslationPrompt`（`src/gemini/prompt.ts`）僅在 `context` 非空時於分隔線內加入歷史參考，並明確指示「僅作指涉參考，不要重複翻譯歷史句子，只翻譯最新這一句」；無上下文或空陣列時輸出與原本逐字一致。
+- **排除的替代方案**：
+  - **寫入 D1 保存對話紀錄**：Rejected；會留下不必要的照護個資留存與清理責任，也增加正式資料庫負載。
+  - **寫入時重新讀取 KV 再 append**：Rejected；Cloudflare KV 非強一致，重讀無法消除並發覆蓋，卻會多花一次 KV 讀取延遲與額度，因此直接沿用當次翻譯前讀出的 `shortContext`。
+  - **預設開啟**：Rejected；正式環境行為變更應顯式啟用並先於獨立環境觀察指涉品質與 token 成本。
+
 ## 管理者 `/後台` 統計（2026-09-27）
 
 開放免費體驗後需要知道「有多少用戶、每個人用了多少」，但 LINE Official Account Manager 只看得到好友數與總訊息量，看不到每個租戶扣了多少 units；那些數字只在我們自己的 D1。因此加了一個只有管理者看得到的 LINE 指令，而不是另架網頁後台：手機上直接看、不需要另外設定 Cloudflare Access，改動範圍也小。

@@ -821,3 +821,235 @@ describe("POST /webhook 文字訊息", () => {
     expect(lineBody.messages[0].text).toContain("抱歉")
   })
 })
+
+describe("POST /webhook 極短窗對話上下文 (SHORT_CONTEXT_ENABLED)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  const createContextKv = (
+    initial: Record<string, string> = {},
+    overrides: {
+      getError?: Error
+      putError?: Error
+    } = {}
+  ) => {
+    const store = new Map<string, string>(Object.entries(initial))
+    const get = vi.fn(async (key: string) => {
+      if (key.startsWith("short_context:") && overrides.getError) throw overrides.getError
+      return store.get(key) ?? null
+    })
+    const put = vi.fn(async (key: string, value: string, _options?: KVNamespacePutOptions) => {
+      if (key.startsWith("short_context:") && overrides.putError) throw overrides.putError
+      store.set(key, value)
+    })
+    // 測試替身僅實作本流程會用到的 get/put，避免造出整套未使用的 KVNamespace 方法。
+    const binding = { get, put } as unknown as KVNamespace
+    return {
+      store,
+      get,
+      put,
+      binding,
+      contextGetKeys: () =>
+        get.mock.calls.map((call) => call[0]).filter((key) => key.startsWith("short_context:")),
+      contextPutCalls: () => put.mock.calls.filter((call) => call[0].startsWith("short_context:"))
+    }
+  }
+
+  const sendTextWebhook = async (
+    text: string,
+    source: { type: "user"; userId: string } | { type: "group"; groupId: string; userId: string },
+    env: typeof TEST_ENV
+  ) => {
+    const { ctx, waitForBackgroundTasks } = createExecutionContext()
+    const rawBody = JSON.stringify({
+      destination: "x",
+      events: [
+        {
+          type: "message",
+          replyToken: "reply-token-ctx",
+          source,
+          message: { type: "text", id: "msg-ctx-1", text }
+        }
+      ]
+    })
+    const signature = await signBody(rawBody)
+    const response = await app.request(
+      "/webhook",
+      {
+        method: "POST",
+        headers: { "x-line-signature": signature, "Content-Type": "application/json" },
+        body: rawBody
+      },
+      env,
+      ctx
+    )
+    await waitForBackgroundTasks()
+    return response
+  }
+
+  const mockGeminiAndLine = (translatedText: string | null) => {
+    const fetchSpy = vi.fn().mockImplementation((url: string) => {
+      if (url.includes("generativelanguage.googleapis.com")) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            candidates: translatedText
+              ? [{ content: { parts: [{ text: translatedText }] } }]
+              : [{ finishReason: "MAX_TOKENS", content: {} }]
+          })
+        })
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) })
+    })
+    vi.stubGlobal("fetch", fetchSpy)
+    return fetchSpy
+  }
+
+  it("預設關閉時不讀寫任何 short_context KV 鍵，也不修改翻譯 prompt", async () => {
+    const kv = createContextKv({
+      "short_context:U1": JSON.stringify([{ source: "舊句子", translation: "Kalimat lama." }])
+    })
+    const fetchSpy = mockGeminiAndLine("Botol yang biru.")
+
+    const response = await sendTextWebhook(
+      "那罐藍色的",
+      { type: "user", userId: "U1" },
+      {
+        ...TEST_ENV,
+        BOT_KV: kv.binding
+      }
+    )
+
+    expect(response.status).toBe(200)
+    expect(kv.contextGetKeys()).toEqual([])
+    expect(kv.contextPutCalls()).toEqual([])
+
+    const geminiCall = fetchSpy.mock.calls.find((call) =>
+      String(call[0]).includes("generativelanguage.googleapis.com")
+    )
+    const body = JSON.parse(String(geminiCall?.[1]?.body))
+    expect(body.contents[0].parts[0].text).not.toContain("近期對話上下文")
+  })
+
+  it("開啟時依 groupId 讀取既有短窗、注入 prompt 並以 180 秒 TTL 寫回最新配對", async () => {
+    const kv = createContextKv({
+      "short_context:G-care": JSON.stringify([
+        { source: "桌上有兩罐藥", translation: "Di atas meja ada dua botol obat." }
+      ])
+    })
+    const fetchSpy = mockGeminiAndLine("Minum setengah butir setelah makan.")
+
+    const response = await sendTextWebhook(
+      "飯後吃半顆",
+      { type: "group", groupId: "G-care", userId: "U-family" },
+      {
+        ...TEST_ENV,
+        SHORT_CONTEXT_ENABLED: "true",
+        BOT_KV: kv.binding
+      }
+    )
+
+    expect(response.status).toBe(200)
+    expect(kv.contextGetKeys()).toEqual(["short_context:G-care"])
+
+    const geminiCall = fetchSpy.mock.calls.find((call) =>
+      String(call[0]).includes("generativelanguage.googleapis.com")
+    )
+    const promptText = JSON.parse(String(geminiCall?.[1]?.body)).contents[0].parts[0].text
+    expect(promptText).toContain("僅作指涉參考")
+    expect(promptText).toContain("桌上有兩罐藥")
+    expect(promptText).toContain("Di atas meja ada dua botol obat.")
+
+    expect(kv.contextPutCalls()).toEqual([
+      [
+        "short_context:G-care",
+        JSON.stringify([
+          { source: "桌上有兩罐藥", translation: "Di atas meja ada dua botol obat." },
+          { source: "飯後吃半顆", translation: "Minum setengah butir setelah makan." }
+        ]),
+        { expirationTtl: 180 }
+      ]
+    ])
+  })
+
+  it("本地固定短句與斜線指令在開啟時也不讀寫上下文 KV", async () => {
+    const kv = createContextKv()
+    mockGeminiAndLine("不應被呼叫")
+    const env = { ...TEST_ENV, SHORT_CONTEXT_ENABLED: "true", BOT_KV: kv.binding }
+
+    await sendTextWebhook("好的", { type: "user", userId: "U1" }, env)
+    await sendTextWebhook("/說明", { type: "user", userId: "U1" }, env)
+
+    expect(kv.contextGetKeys()).toEqual([])
+    expect(kv.contextPutCalls()).toEqual([])
+  })
+
+  it("翻譯失敗時不把道歉訊息寫入上下文 KV", async () => {
+    const kv = createContextKv()
+    mockGeminiAndLine(null)
+
+    await sendTextWebhook(
+      "飯後吃半顆",
+      { type: "user", userId: "U1" },
+      {
+        ...TEST_ENV,
+        SHORT_CONTEXT_ENABLED: "true",
+        BOT_KV: kv.binding
+      }
+    )
+
+    expect(kv.contextGetKeys()).toEqual(["short_context:U1"])
+    expect(kv.contextPutCalls()).toEqual([])
+  })
+
+  it("KV 讀寫拋錯時優雅降級為單句翻譯、不告警且 log 不含原文或譯文", async () => {
+    const secretText = "那罐藍色降血壓藥"
+    const secretReply = "Obat tekanan darah botol biru."
+    const kv = createContextKv(
+      {},
+      {
+        getError: new Error(`get boom ${secretText}`),
+        putError: new Error(`put boom ${secretReply}`)
+      }
+    )
+    const { db } = createMockD1({
+      tenant_id: "U1",
+      plan_code: "free",
+      monthly_unit_limit: 50,
+      monthly_units_used: 0,
+      purchased_balance: 0,
+      reset_month: "2026-12"
+    })
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined)
+    const fetchSpy = mockGeminiAndLine(secretReply)
+
+    const response = await sendTextWebhook(
+      secretText,
+      { type: "user", userId: "U1" },
+      {
+        ...TEST_ENV,
+        SHORT_CONTEXT_ENABLED: "true",
+        ALERT_LINE_USER_ID: "U-owner",
+        BOT_KV: kv.binding,
+        DB: db
+      }
+    )
+
+    expect(response.status).toBe(200)
+    const replyCall = fetchSpy.mock.calls.find((call) => String(call[0]).includes("message/reply"))
+    expect(replyCall).toBeDefined()
+    expect(JSON.parse(String(replyCall?.[1]?.body)).messages[0].text).toBe(secretReply)
+    // 不得因上下文 KV 故障而誤發告警推播
+    expect(fetchSpy.mock.calls.some((call) => String(call[0]).includes("message/push"))).toBe(false)
+
+    const logged = logSpy.mock.calls.map((call) => String(call[0])).join("\n")
+    expect(logged).toContain('"type":"short_context_read_failed"')
+    expect(logged).toContain('"type":"short_context_write_failed"')
+    expect(logged).not.toContain(secretText)
+    expect(logged).not.toContain(secretReply)
+    expect(logged).not.toContain("get boom")
+    expect(logged).not.toContain("put boom")
+  })
+})

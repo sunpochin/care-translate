@@ -2,11 +2,12 @@
 // 所在層：src/webhook，是文字那條流程的完整實作；路由層只負責把事件丟進來。
 // 主要關聯：使用 src/webhook/textCommands.ts 攔截指令、src/translate/providerRouter.ts 翻譯、src/auth/quota.ts 預檢與 src/billing/metering.ts 扣量。
 
-import type { Env } from "../config/env"
+import { isShortContextEnabled, type Env } from "../config/env"
 import type { ParsedTextEvent } from "../line/types"
 import { replyMessage } from "../line/replyClient"
 import { detectLanguageMode } from "../translate/languageDetect"
 import { runTextTranslation } from "../translate/providerRouter"
+import { appendShortContext, readShortContext } from "../translate/shortContext"
 import { formatReply } from "../translate/formatter"
 import { appendUrgentWarningIfNeeded } from "../translate/safetyGuard"
 import { translateCommonPhrase } from "../translate/commonPhrases"
@@ -72,8 +73,18 @@ export const processTextEvent = async (event: ParsedTextEvent, env: Env): Promis
       }
     }
 
+    // 排在指令、固定短句與額度預檢之後，確保斜線指令、常用短句與被婉拒訊息都不讀寫 KV 上下文。
+    const contextEnabled = isShortContextEnabled(env)
+    const shortContext = contextEnabled ? await readShortContext(tenantId, env) : []
+
     // 該先問 OpenAI 還是 Gemini、失敗怎麼 fallback，全在 router；webhook 不再知道是哪一家。
-    const translation = await runTextTranslation("text", mode, event.text, env)
+    const translation = await runTextTranslation(
+      "text",
+      mode,
+      event.text,
+      env,
+      shortContext.length > 0 ? { context: shortContext } : undefined
+    )
 
     const formatted = formatReply(translation.text)
     const finalReply = appendUrgentWarningIfNeeded(event.text, formatted, env.EMERGENCY_CONTACT)
@@ -95,6 +106,15 @@ export const processTextEvent = async (event: ParsedTextEvent, env: Env): Promis
         },
         env
       )
+      if (contextEnabled) {
+        // 存未附加緊急警語的原始譯文，避免下次把警告模板混進對話指涉；排在扣量之後以確保 KV 不影響計費。
+        await appendShortContext(
+          tenantId,
+          shortContext,
+          { source: event.text, translation: translation.text },
+          env
+        )
+      }
     }
   } catch {
     safeLog({ type: "process_text_event_failed" })

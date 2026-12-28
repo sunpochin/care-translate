@@ -1,3 +1,7 @@
+// 檔案用途：驗證文字翻譯、語音逐字稿與照片辨識 prompt 的規則、照護慣例與可選上下文格式。
+// 所在層：test/gemini，對應 src/gemini/prompt.ts。
+// 主要關聯：與 snapshot 共同保護既有單句 prompt 不因新參數而漂移。
+
 import { describe, it, expect } from "vitest"
 import {
   buildTranslationPrompt,
@@ -137,6 +141,28 @@ describe("buildTranslationPrompt", () => {
     )
 
     expect(prompt).toMatchSnapshot()
+  })
+
+  it("空陣列上下文時與無上下文單句 prompt 完全一致", () => {
+    const withoutContext = buildTranslationPrompt("zh", "那罐藍色的")
+    const withEmptyContext = buildTranslationPrompt("zh", "那罐藍色的", [])
+
+    expect(withEmptyContext).toBe(withoutContext)
+    expect(withEmptyContext).not.toContain("近期對話上下文")
+  })
+
+  it("有上下文時明確指示僅作指涉參考且只翻譯最新這一句", () => {
+    const prompt = buildTranslationPrompt("zh", "飯後吃半顆", [
+      { source: "桌上有兩罐藥", translation: "Di atas meja ada dua botol obat." },
+      { source: "拿藍色的那一罐", translation: "Ambil botol yang berwarna biru." }
+    ])
+
+    expect(prompt).toContain("近期對話上下文")
+    expect(prompt).toContain("僅作指涉參考，不要重複翻譯歷史句子，只翻譯最新這一句")
+    expect(prompt).toContain("1. 原文：桌上有兩罐藥")
+    expect(prompt).toContain("譯文：Di atas meja ada dua botol obat.")
+    expect(prompt).toContain("2. 原文：拿藍色的那一罐")
+    expect(prompt.indexOf("近期對話上下文")).toBeLessThan(prompt.indexOf("原始訊息：\n飯後吃半顆"))
   })
 })
 

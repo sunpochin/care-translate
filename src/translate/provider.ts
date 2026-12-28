@@ -5,6 +5,7 @@
 
 import type { Env } from "../config/env"
 import type { LanguageMode } from "./languageDetect"
+import type { ShortContextEntry } from "./shortContext"
 
 // 任務 = 使用者送來的訊息種類，同時是「選路鍵」與「計費鍵」。
 // 刻意與 metering 的 MeteredMessageType 同名同值，避免兩套名字還要對照表。
@@ -24,6 +25,8 @@ export interface TextTranslationRequest {
   text: string
   // 只進 usage log 的標籤（text／audio_translation），不含訊息內容。
   logLabel: string
+  // 可選的極短窗對話上下文；僅在 SHORT_CONTEXT_ENABLED 開啟且為聊天文字時帶入，預設省略。
+  context?: readonly ShortContextEntry[]
 }
 
 export interface AudioTranscriptionRequest {

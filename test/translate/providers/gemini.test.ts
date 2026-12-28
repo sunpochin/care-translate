@@ -83,6 +83,26 @@ describe("geminiProvider", () => {
     expect(requestOf(fetchSpy).body.contents[0].parts[0].text).toContain("輸入是印尼文")
   })
 
+  it("帶有極短窗上下文時將參考配對注入 prompt，並維持指涉警告指示", async () => {
+    const fetchSpy = stubGemini("Minum setengah butir setelah makan.")
+
+    await geminiProvider.translateText!(
+      {
+        mode: "zh",
+        text: "飯後吃半顆",
+        logLabel: "text",
+        context: [{ source: "那罐藍色的", translation: "Botol yang berwarna biru." }]
+      },
+      ENV
+    )
+
+    const promptText = requestOf(fetchSpy).body.contents[0].parts[0].text
+    expect(promptText).toContain("僅作指涉參考")
+    expect(promptText).toContain("那罐藍色的")
+    expect(promptText).toContain("Botol yang berwarna biru.")
+    expect(promptText).toContain("原始訊息：\n飯後吃半顆")
+  })
+
   it("語音逐字稿用音訊模型、帶 inline_data、含推理保留區的 token 上限，usage log 標籤是 audio_transcript", async () => {
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined)
     const fetchSpy = stubGemini("阿嬤今天吃藥了嗎", { totalTokenCount: 99 })
