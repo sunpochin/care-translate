@@ -11,6 +11,7 @@ This public repository (`indo-tw-translate-bot`) was initialized from a clean sn
 - **Gitignored Local/CI Config (`wrangler.jsonc` & `.dev.vars`)**: Real Cloudflare KV/D1 IDs, worker origins, and API secrets are excluded via `.gitignore`. Only sanitized templates (`wrangler.jsonc.example` and `.env.example`) live in source control; `.github/workflows/deploy-staging.yml` materializes `wrangler.jsonc` from repository secrets at deploy time.
 - **Why a Clean Public Repo Instead of Flipping the Private Repo**: Rewriting Git history alone cannot erase GitHub Issues/PR diffs or cached references; starting from a clean repository with strict `.gitignore` boundaries prevents accidental leakage while keeping daily workflow unchanged.
 - **AI-Agent Metadata**: `AGENTS.md`, `CLAUDE.md`, and `GEMINI.md` document project engineering rules without real personal emails, phone numbers, or runtime LINE IDs.
+- **Lightweight PR Merge & Review Policy (`reviewlatch.json`)**: `reviewlatch.json` defines the repository's fail-closed PR readiness policy (`baseBranches: ["main", "staging"]`, `releaseBranches: ["main"]`, GitHub Actions `test` check `appId: 15368`, `coderabbitai[bot]` `coderabbit` review verification for this public open-source repository, and `squash` merge), paired with `package.json` convenience scripts (`pr:status`, `pr:threads`, `pr:merge`, `agy:review-post`) that invoke `reviewlatch` from `$PATH`. Keeping `main` in `releaseBranches` mechanically enforces `AGENTS.md`'s Production Release Policy (blocking merges into `main` unless `--release` is explicitly supplied after human approval, while allowing `staging` integration merges once `staging` is recreated). Switching from `codex` to `coderabbit` aligns with the public OSS free-tier CodeRabbit setup instead of paid Codex usage credits; vendoring `vendor/reviewlatch` into the repo or hardcoding local home-directory absolute paths in `package.json` was rejected to avoid multi-repo code duplication and personal path leakage.
 
 MIT is used instead of GPL-3.0 because this project is meant to permit commercial use and proprietary derivative deployments without imposing copyleft obligations. A stronger reciprocal license was rejected for that reason.
 
@@ -75,6 +76,16 @@ Audio still requires one Gemini call for transcription, but the translation step
 Audio messages longer than 60 seconds are rejected using LINE metadata before fetching the file. Audio is the most expensive path because it requires both content fetch and two Gemini calls, so this check prevents a single long voice note from dominating cost.
 
 Photo receipt replies use a minimal visible `。` text message with a Quick Reply button instead of the previous long instruction text. LINE requires Quick Reply to be attached to a message object, and real LINE clients may hide zero-width-only text messages with their buttons, so the tiny visible punctuation is the smallest reliable anchor found for keeping the `Baca Teks / 讀取文字` button visible.
+
+## 額度層 D1 失敗必須告警（2026-12 正式 D1 缺表事件）
+
+2026-12-26 盤點時發現正式 D1 只有 `tenants` 與 `usage_logs`，缺 `wallets`、`credit_ledger`、`usage_events` 等 8 張表（`schema.sql` 從未對正式庫套用）。結果是 `checkQuota` 的 D1 查詢一律失敗、走「預設放行」，`incrementQuotaUsage` 寫帳本也一律失敗，等於非白名單租戶不受任何額度控管，而兩個 `catch` 只寫 `safeLog`（又被 0.1 採樣丟掉大半），沒有任何人知道。
+
+- **資料層**：已在使用者同意後對正式 D1 套用 `schema.sql`（全部 `IF NOT EXISTS`／`INSERT OR IGNORE`，既有資料不變），並先記下 D1 Time Travel bookmark 作為回滾點。
+- **程式層**：兩個 `catch` 改成呼叫 `src/ops/alert.ts` 的 `sendThrottledAlert`，同一類失敗 15 分鐘只推播一則，並在同一個 isolate 內對同鍵進行中的推播做 in-flight 合併（避免同一包 webhook 併發事件在 KV 寫入前同時打穿節流）；同時為 `pushMessage` 與 `sendAlert` 加上 3 秒逾時上限（`LINE_PUSH_TIMEOUT_MS`／`ALERT_DELIVERY_TIMEOUT_MS`），確保 LINE Push 端點卡住時不會阻塞 `checkQuota` 的 fail-open 翻譯路徑。只有真的送達才寫節流鍵（同金絲雀的去重理由，失敗後下一波仍會重試）；沒有 KV 時照樣送出。
+- **為什麼仍然放行而不是擋下**：擋下的代價是看護在照護對話中途拿不到翻譯，這是安全問題；少扣幾天額度只是收入問題。決定維持 fail-open，但不能再靜默。
+- **為什麼要節流**：缺表時每一則訊息都會失敗，不節流會用 Push API 把 LINE 官方帳號的月訊息額度燒光，之後金流對帳告警反而發不出去。金流告警每一筆都要人工處理，故意不走節流。
+- **不做的（後續）**：部署前自動檢查 schema 版本的 gate；不依賴 LINE 的備援告警通道。
 
 ## Webhook 模組拆分（Issue #51）
 
@@ -508,7 +519,7 @@ PAYG 相關程式碼是一般的 Cloudflare Workers 部署，沒有獨立的 rol
 2. **付款功能緊急關閉**：若問題只出在付款相關程式碼（checkout／callback），可以先把 `PAYMENTS_ENABLED` 設回 `false`（`wrangler.jsonc` 或 `wrangler secret put`，視目前設定方式），讓 `/加值`、`/訂閱`、`/線上付款` 全部退回「只開價目」卡片（目錄讀不到時退回推廣期純文字）、不再導向付款頁，爭取時間排查，不必整個服務下線。
 3. **`schema.sql` 只保護「全新資料庫」與「新增表格／種子」，不會修好已經跑歪的既有 schema**：`CREATE TABLE IF NOT EXISTS` 對已存在的表格完全不執行，`INSERT OR IGNORE` 對已存在的種子列也不會更新——如果壞掉的部署已經讓正式環境的表格缺欄位或 `CHECK` 條件寫錯，重新套用 `schema.sql` 只會看起來成功、實際上什麼都沒修到。正確做法是針對壞掉的表格另外寫一支有目標的修復手法（例如 `ALTER TABLE` 補欄位，或建一張新表搬資料後改名，依 SQLite 對 `ALTER TABLE` 的限制擇一），套用後務必重新查一次該表的實際欄位與 `CHECK` 條件（`PRAGMA table_info(<table>)` 或 `.schema <table>`）確認真的改到，不能只看指令有沒有報錯。
 4. **資料層本身沒有自動備份／還原流程**：D1 目前依賴 Cloudflare 平台本身的持久性，沒有這個專案層級的备份腳本；如果壞掉的部署已經寫壞資料（例如錯誤扣款），要靠上面「退款與人工調整」那段手動修正帳本，而不是嘗試還原整個資料庫。
-5. **回滾腳本本身也不能拿 staging 當安全的試跑環境**：在 [`docs/ops/staging-data-isolation.md`](docs/ops/staging-data-isolation.md) 完成之前，`env.staging` 的 D1／KV 綁的是尚未填入真實值的 placeholder，任何**之後**要跑的 `wrangler deploy --env staging` 會直接失敗（見下方「Staging & Production Deployment Workflow」），無法用來部署新版本試跑腳本。但這不影響**已經部署在 Cloudflare 上**的既有 `indo-tw-translate-bot-staging` Worker——部署失敗時 Cloudflare 會繼續跑上一次成功部署的舊版，若舊版仍綁著正式 D1／KV，實際流量依然可能寫進正式資料。要先確認語法或效果，一律用 `wrangler d1 execute --local` 或另建一個一次性、跟正式無關的 D1／KV 資源，不要用 `--env staging`。
+5. **回滾腳本本身也不能拿 staging 當安全的試跑環境**：在 [`docs/ops/staging-data-isolation.md`](docs/ops/staging-data-isolation.md) 完成之前，`env.staging` 的 D1／KV 綁的是尚未填入真實值的 placeholder，任何**之後**要跑的 `wrangler deploy --env staging` 會直接失敗（見下方「Staging & Production Deployment Workflow」），無法用來部署新版本試跑腳本。但這不影響**已經部署在 Cloudflare 上**的既有 `bahasa-tw-bot-staging` Worker——部署失敗時 Cloudflare 會繼續跑上一次成功部署的舊版，若舊版仍綁著正式 D1／KV，實際流量依然可能寫進正式資料。要先確認語法或效果，一律用 `wrangler d1 execute --local` 或另建一個一次性、跟正式無關的 D1／KV 資源，不要用 `--env staging`。
 
 ## Telegram 通道與 Telegram Stars 收費規劃（Epic #108，尚未實作）
 
@@ -531,9 +542,9 @@ The application uses a 2-tier environment setup to prevent breaking live family 
 
 1. **Development & Staging Verification**:
    - Work on feature branch (`feature/...` or `fix/...`).
-   - Deploy to Staging environment: `npx wrangler deploy --env staging` (Workers service: `indo-tw-translate-bot-staging`).
+   - Deploy to Staging environment: `npx wrangler deploy --env staging` (Workers service: `bahasa-tw-bot-staging`).
    - Exercise live LINE interaction with the configured staging bot; keep its runtime identifier out of Git-tracked documentation.
-   - **New staging deploys are blocked until real staging IDs are supplied.** `env.staging`'s `d1_databases`/`kv_namespaces` in `wrangler.jsonc.example` hold explicit placeholder values (`<YOUR_STAGING_D1_DATABASE_ID>` / `<YOUR_STAGING_KV_NAMESPACE_ID>`), not production IDs — so any *future* `wrangler deploy --env staging` fails loudly instead of silently writing quota/wallet/ledger data into production. It does **not** retroactively change any `indo-tw-translate-bot-staging` Worker that is already deployed on Cloudflare: a failed deploy leaves the last successfully-deployed version running. Until the user creates staging's own D1 and KV, fills in the real IDs in gitignored `wrangler.jsonc` (or GitHub secrets), redeploys successfully (setup steps: [`docs/ops/staging-data-isolation.md`](docs/ops/staging-data-isolation.md)), and completes that doc's isolation verification (its "步驟 5"), keep staging interaction to read-only/code-path checks and validate data changes with `wrangler d1 execute --local` or a disposable D1 instead. Once isolation is verified, staging becomes a real validation environment and this restriction is lifted.
+   - **New staging deploys are blocked until real staging IDs are supplied.** `env.staging`'s `d1_databases`/`kv_namespaces` in `wrangler.jsonc.example` hold explicit placeholder values (`<YOUR_STAGING_D1_DATABASE_ID>` / `<YOUR_STAGING_KV_NAMESPACE_ID>`), not production IDs — so any *future* `wrangler deploy --env staging` fails loudly instead of silently writing quota/wallet/ledger data into production. It does **not** retroactively change any `bahasa-tw-bot-staging` Worker that is already deployed on Cloudflare: a failed deploy leaves the last successfully-deployed version running. Until the user creates staging's own D1 and KV, fills in the real IDs in gitignored `wrangler.jsonc` (or GitHub secrets), redeploys successfully (setup steps: [`docs/ops/staging-data-isolation.md`](docs/ops/staging-data-isolation.md)), and completes that doc's isolation verification (its "步驟 5"), keep staging interaction to read-only/code-path checks and validate data changes with `wrangler d1 execute --local` or a disposable D1 instead. Once isolation is verified, staging becomes a real validation environment and this restriction is lifted.
 
 2. **Pull Request & Remote CI Scan**:
    - Open Pull Request to `main` (`gh pr create`).
@@ -541,13 +552,26 @@ The application uses a 2-tier environment setup to prevent breaking live family 
 
 3. **Production Release**:
    - After Staging verification pass and PR approval, merge PR into `main`.
-   - Production Worker (`indo-tw-translate-bot`) is automatically updated via Git Integration or manual `npx wrangler deploy`.
+   - Production Worker (`bahasa-tw-bot`) is automatically updated via Git Integration or manual `npx wrangler deploy`.
 
 - **Graceful Fallback**: If neither DB nor KV is bound (e.g. non-commercial MVP), quota checks default to allowing requests so existing deployments run uninterrupted.
 - **Zero Cost for Short Courtesy Phrases**: Local exact-match phrase translations (`translateCommonPhrase`) bypass both Gemini calls and quota deductions, keeping polite caregiver exchanges free.
 - **Unlimited Whitelisted Groups**: Tenants listed in `UNLIMITED_TENANT_IDS`, `ALLOWED_GROUP_IDS`, `ALLOWED_USER_IDS`, or `ALERT_LINE_USER_ID` automatically receive unlimited monthly quota (`limit: 999999`, `tier: "pro"`), ensuring the developer's family care conversation with the caregiver is never restricted.
 - **Owner Group Activation**: A group or multi-person room is unlimited while the configured owner (`ALERT_LINE_USER_ID`) is a member — confirmed either by the owner sending a message there, or by LINE's group-member profile API when no KV marker exists (cached for seven days; a negative answer is cached for one day). The feature changes quota only; the existing `ALLOWED_GROUP_IDS` access boundary remains unchanged.
 
+
+## Worker 命名對齊：`bahasa-tw-bot`／`bahasa-tw-bot-staging`
+
+<!-- 本節說明為什麼 Git-tracked 範本與 workflow 的 Worker 名稱必須跟 Cloudflare 上實際部署的 Worker 一致。 -->
+
+- **問題**：實際部署的正式 Worker 是 `bahasa-tw-bot`、staging 是 `bahasa-tw-bot-staging`（由未進版控的 `wrangler.jsonc` 部署；正式 D1 名稱 `bahasa-bot-db` 早就是同一套命名），但 `wrangler.jsonc.example`、`deploy-staging.yml` 與文件寫的是 `indo-tw-translate-bot`／`indo-tw-translate-bot-staging`。CI 從範本產生 `wrangler.jsonc` 後執行 `wrangler deploy --env staging`，wrangler 找不到同名 Worker 時會把它當成新 Worker 建立（沒有 secrets、沒有 LINE webhook；或卡在 `secrets.required` 而失敗）——兩種結果都不會更新真正在跑的舊 Worker，前者還會讓部署看起來成功、實際上線上沒變。`wrangler tail <name>` 等文件指令也會指向不存在的 Worker。
+- **決策**：範本頂層 `name` 改為 `bahasa-tw-bot`、`env.staging.name` 與 `env.staging.d1_databases[0].database_name` 改為 `bahasa-tw-bot-staging`，並同步 workflow 註解、`AGENTS.md`、`README.md` 疑難排解指令、`TODO.md` 與 `docs/ops/staging-data-isolation.md`。Worker 名稱不是密鑰，D1／KV 真實 ID 仍維持 placeholder。
+- **刻意不改**：GitHub repo 名稱、`package.json` 的 `name`、`/health` 回傳的 `service` 標籤、告警訊息前綴與測試用的 `*.example.workers.dev` 網址——它們不是部署目標，改了只會擾動測試與對外連結。
+- **GitHub secrets**：`CLOUDFLARE_API_TOKEN`、`STAGING_KV_NAMESPACE_ID`、`STAGING_D1_DATABASE_ID`、`STAGING_PUBLIC_APP_ORIGIN` 目前尚未設定，須由使用者本人新增（清單見 runbook 末段）；在 staging 隔離驗證（runbook 步驟 5）完成前，staging 資料寫入禁令不變。
+- **Rejected alternatives**：
+  - _把 Cloudflare 上的 Worker 改名成 `indo-tw-translate-bot*`_：要重設 secrets、LINE webhook URL 與 workers.dev 網址，影響第一線看護，成本遠高於改文字。
+  - _在 workflow 裡額外比對一次 Worker 名稱_：等於把同一個名稱再寫一份，本身就是新的漂移來源；以範本 `env.staging.name` 為單一來源即可。
+  - _用 vitest 鎖住名稱_：只能把常數再抄一次，無法驗證「範本 vs. Cloudflare 實況」，所以只在範本加註解說明為何必須一致。
 
 ## LINE UI/UX & Flex Message Commands System
 
@@ -662,4 +686,22 @@ To improve usability for employers and Indonesian caregivers, system commands us
    - **Fail-open**：去重只是省模型成本而非授權邊界；沒有 `BOT_KV` 或 KV 異常時仍放行翻譯，避免 KV 故障中斷照護溝通。
 5. **Follow-up（刻意不在此 PR 修改）**：
    - 免費額度月重置（`quota.ts` 的 `getCurrentPeriodStart`）目前以 UTC 切月，與每日限流層（`Asia/Taipei`）及加值月上限（`Asia/Taipei`）時區不一致。因屬高風險計費／額度核心且與額度層 PR 鄰近，列為獨立 follow-up 另案處理。
+
+## 外部呼叫逾時與資源上限預算
+
+為避免背景任務卡死在 LINE 下載或模型重試、進而超出 Cloudflare Workers `waitUntil` 約 30 秒上限或 LINE `replyToken` 有效時間（實務約 30–60 秒），各外部呼叫與串流下載採明確預算配置：
+
+| 階段 / 元件 | 逾時或資源上限 | 失敗行為與註記 |
+| --- | --- | --- |
+| LINE 內容下載（`src/line/contentClient.ts`） | `CONTENT_FETCH_TIMEOUT_MS = 10,000 ms`（含讀 body）；`MAX_CONTENT_BYTES = 10 MB` | 先看 `Content-Length`，並於 `ReadableStream` 邊讀邊數超過即 `cancel`；回 `null`，由既有 handler 回雙語「無法取得語音／照片」 |
+| Gemini `callGemini`（`src/gemini/client.ts`） | `GEMINI_TOTAL_BUDGET_MS = 15,000 ms`（含所有重試）；`GEMINI_MIN_ATTEMPT_MS = 3,000 ms`；`RETRY_DELAY_MS = 500 ms`；`MAX_RETRIES = 2` | 單一 `AbortController` 控總預算；重試前檢查扣掉退避後是否還有 `>= 3s`，不足則記錄 `gemini_retry_skipped_budget` 並提早結束交由上層 fallback |
+| OpenAI text（`src/openai/client.ts`） | `OPENAI_TIMEOUT_MS = 15,000 ms` | 單次請求逾時即回 `null`，交由 `providerRouter` fallback 至下一家 provider |
+| Cloudflare `waitUntil` 執行視窗 | 約 30 秒（平台非同步背景額度） | 語音流程串接 `下載 (<=10s) + 逐字稿 + 翻譯`；超過將無法執行到 LINE reply，必須靠單段上限把風險壓在視窗內 |
+| LINE `replyToken` 效期 | 約 30–60 秒（LINE 官方僅能使用一次且具時效） | 目前回覆統一走 `replyMessage`，若前置總時間過長導致 reply 失敗會觸發既有告警；語音兩段 Gemini 總時間與 push fallback 列為後續追蹤 |
+
+### Design Decisions & Rejected Alternatives
+
+- **單一總預算 `AbortController`＋最低剩餘嘗試門檻（不每次重試重置 15 秒）**：若 429/503 重試每次重新計時 15 秒，兩次重試最壞可拖到 45 秒以上，直接超過 `waitUntil` 視窗與 `replyToken` 效期；共用單一 `deadline` 並在等退避前檢查是否還有至少 `3s`，才能同時保留首輪完整 15 秒與避免發出注定被秒砍的重試。
+- **`ReadableStream` 邊讀邊算上限（不只檢查 `Content-Length`）**：chunked 傳輸可能沒有 `Content-Length` 或標頭不可信；邊讀邊累計並在超限時立即 `reader.cancel()`，可避免大檔把 Worker 128 MB 記憶體吃光才拒絕。
+- **尚未強制總串接 push fallback**：本次不更動 `audioHandler` / `photoHandler` 回覆機制，保持既有的 `replyToken` 行為與雙語錯誤文案不變，降低跨 handler 改動風險。
 
