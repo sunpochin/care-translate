@@ -121,19 +121,35 @@ export const parseAndValidateReportJson = (rawText: string): ParseReportOutcome 
     return { ok: false, error: "報告的 results 內沒有任何 Provider 跑分資料。" }
   }
 
-  const validatedResults: Record<string, BenchmarkItemRunResult[]> = {}
+const RESERVED_KEYS = new Set(["__proto__", "constructor", "prototype"])
+const isSafeRecordKey = (key: string): boolean => !RESERVED_KEYS.has(key)
+
+const validatedResults: Record<string, BenchmarkItemRunResult[]> = Object.create(null)
   for (const [providerId, list] of providerEntries) {
+    if (!isSafeRecordKey(providerId)) {
+      return { ok: false, error: `Provider ID「${providerId}」為保留關鍵字，已拒絕匯入。` }
+    }
     if (!Array.isArray(list) || list.length === 0) {
       return { ok: false, error: `Provider「${providerId}」的結果必須是非空陣列。` }
     }
-    const badIndex = list.findIndex((entry) => !isValidItemRunResult(entry))
-    if (badIndex !== -1) {
-      return {
-        ok: false,
-        error: `Provider「${providerId}」第 ${badIndex + 1} 筆題目結構不符合 Benchmark 報告規格。`
+    const validatedItems: BenchmarkItemRunResult[] = []
+    for (let i = 0; i < list.length; i += 1) {
+      const entry = list[i]
+      if (!isValidItemRunResult(entry)) {
+        return {
+          ok: false,
+          error: `Provider「${providerId}」第 ${i + 1} 筆題目結構不符合 Benchmark 報告規格。`
+        }
       }
+      if (!isSafeRecordKey(entry.id) || entry.failureModes.some((fm) => !isSafeRecordKey(fm))) {
+        return {
+          ok: false,
+          error: `Provider「${providerId}」第 ${i + 1} 筆含保留關鍵字欄位，已拒絕匯入。`
+        }
+      }
+      validatedItems.push(entry)
     }
-    validatedResults[providerId] = list as BenchmarkItemRunResult[]
+    validatedResults[providerId] = validatedItems
   }
 
   return {
@@ -178,7 +194,8 @@ export const summarizeProviderRun = (
     zh: { pass: 0, total: 0 },
     id: { pass: 0, total: 0 }
   }
-  const failureCounts: Record<string, { pass: number; total: number }> = {}
+  // 使用 null prototype 物件避免外部匯入 JSON 的 __proto__/constructor 鍵污染原型鏈。
+  const failureCounts: Record<string, { pass: number; total: number }> = Object.create(null)
   let hardPassCount = 0
   let stylePassCount = 0
   let judgeErrorCount = 0
@@ -240,7 +257,7 @@ export const summarizeProviderRun = (
     scoreDistribution = dist
   }
 
-  const byFailureMode: Record<string, RateBucket> = {}
+  const byFailureMode: Record<string, RateBucket> = Object.create(null)
   for (const [fm, counts] of Object.entries(failureCounts)) {
     byFailureMode[fm] = makeBucket(counts.pass, counts.total)
   }
@@ -272,7 +289,8 @@ export const isItemAllPass = (
   providerIds: readonly string[],
   runsByProvider: Readonly<Record<string, BenchmarkItemRunResult | undefined>>
 ): boolean =>
-  providerIds.length > 0 && providerIds.every((pid) => runsByProvider[pid]?.hardPass === true)
+  providerIds.length > 0 &&
+  providerIds.every((pid) => Object.hasOwn(runsByProvider, pid) && runsByProvider[pid]?.hardPass === true)
 
 export const summarizeBenchmarkReport = (
   report: BenchmarkReportJson

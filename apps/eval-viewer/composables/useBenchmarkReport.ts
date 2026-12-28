@@ -17,12 +17,13 @@ export const createBenchmarkReportStore = (fixture: BenchmarkFixture) => {
   const providerSummaries = computed(() => summarizeBenchmarkReport(reportRef.value))
   const providerIds = computed(() => Object.keys(reportRef.value.results))
 
-  // 預先建立 itemId -> providerId -> result 索引，讓題庫列表渲染維持 O(1) 查詢
+  // 預先建立 itemId -> providerId -> result 索引（使用 null prototype 防止 __proto__ 等保留鍵污染原型）
   const itemResultsById = computed<Record<string, Record<string, BenchmarkItemRunResult>>>(() => {
-    const index: Record<string, Record<string, BenchmarkItemRunResult>> = {}
+    const index: Record<string, Record<string, BenchmarkItemRunResult>> = Object.create(null)
     for (const [providerId, runs] of Object.entries(reportRef.value.results)) {
       for (const run of runs) {
-        const bucket = index[run.id] ?? {}
+        const bucket: Record<string, BenchmarkItemRunResult> =
+          Object.hasOwn(index, run.id) ? index[run.id]! : Object.create(null)
         bucket[providerId] = run
         index[run.id] = bucket
       }

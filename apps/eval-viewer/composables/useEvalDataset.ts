@@ -42,8 +42,12 @@ const evaluatedSafetyItems: readonly EvaluatedSafetyItem[] = Object.freeze(
   })
 )
 
+// 使用 null prototype 避免 ?item=__proto__ / toString / constructor 命中原型屬性而在 playground 崩潰。
 const benchmarkItemMap: Readonly<Record<string, BenchmarkItem>> = Object.freeze(
-  Object.fromEntries(benchmarkFixture.items.map((item) => [item.id, item]))
+  Object.assign(
+    Object.create(null),
+    Object.fromEntries(benchmarkFixture.items.map((item) => [item.id, item]))
+  )
 )
 
 export const useEvalDataset = () => {

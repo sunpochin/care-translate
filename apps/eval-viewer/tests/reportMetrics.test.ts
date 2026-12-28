@@ -228,4 +228,35 @@ describe("isItemAllPass 局部報告篩選", () => {
     expect(isItemAllPass(["openai", "gemini"], { openai: pass, gemini: fail })).toBe(false)
     expect(isItemAllPass(["openai", "gemini"], { openai: pass, gemini: pass })).toBe(true)
   })
+
+  it("拒絕匯入包含 __proto__ / constructor 等保留關鍵字的報告且不污染 Object.prototype", () => {
+    const evilProvider = parseAndValidateReportJson(
+      `{"fixtureVersion":"v0","judgeEnabled":false,"results":{"__proto__":[${JSON.stringify(makeRun({ id: "zh-001" }))}]}}`
+    )
+    expect(evilProvider.ok).toBe(false)
+
+    const evilFailureMode = parseAndValidateReportJson(
+      JSON.stringify({
+        fixtureVersion: "v0",
+        judgeEnabled: false,
+        results: {
+          openai: [makeRun({ id: "zh-001", failureModes: ["__proto__"] })]
+        }
+      })
+    )
+    expect(evilFailureMode.ok).toBe(false)
+
+    const evilItemId = parseAndValidateReportJson(
+      JSON.stringify({
+        fixtureVersion: "v0",
+        judgeEnabled: false,
+        results: {
+          openai: [makeRun({ id: "constructor" })]
+        }
+      })
+    )
+    expect(evilItemId.ok).toBe(false)
+    expect(Object.hasOwn(Object.prototype, "total")).toBe(false)
+    expect(Object.hasOwn(Object.prototype, "pass")).toBe(false)
+  })
 })
