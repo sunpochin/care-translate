@@ -67,9 +67,20 @@ Text translation stays on `gemini-2.5-flash` by default. Flash-Lite was rejected
 
 Audio and photo tasks remain on `gemini-3.6-flash` for higher transcription and OCR accuracy, where quality matters for extracting medication names and dosage information correctly.
 
-The local common phrase table only matches exact predefined phrases after light whitespace/case normalization. It deliberately does not cache arbitrary user messages or Gemini outputs, because those may contain personal medical details and would violate the MVP privacy boundary. The table includes high-frequency courtesy words and short caregiver replies where translation is deterministic enough to keep in source control: `Baik`, `Bos`, `Sama sama`, `Terima kasih`, `terimakasih`, `好的`, `謝謝`, and `不客氣`.
+The local common phrase table only matches exact predefined phrases after light whitespace/case/trailing-punctuation normalization. It deliberately does not cache arbitrary user messages or LLM outputs, because those may contain personal medical details and would violate the MVP privacy boundary. The table covers four deterministic caregiver categories:
 
-Local common phrase replies intentionally append a short visible source marker: ` (Lokal)` when the output is Indonesian, and ` (本地)` when the output is Traditional Chinese. This is a private single-family deployment, so the marker is acceptable because it lets the family/developer confirm that fixed phrases are not spending Gemini API calls. The marker is output-language-specific rather than input-language-specific so the person reading the LINE reply sees the label in the same language as the translation.
+- **Courtesy & replies (`courtesy`)**: `Baik`, `Bos`, `Sama sama`, `Terima kasih`, `terimakasih`, `好的`, `好`, `請喝一點水`, `謝謝你`, `謝謝`, `不客氣`.
+- **Medication & vitals (`medication_vitals`)**: reminders, confirmation questions, and status updates such as 「請記得量血壓／體溫／吃藥」「已經吃藥了／還沒吃藥」「剛量完血壓／體溫」and unambiguous Indonesian counterparts (`belum` / `baru` / `tadi` / `tensi`).
+- **Daily care & routine (`daily_care`)**: meal, diaper, rest/sleep, bath, toilet, and greeting phrases such as 「剛換完尿布」「已經吃飯了」「正在睡覺」「準備休息了」and matching Indonesian phrases (`baru` / `belum` / `sedang` / `lagi` / `mau`).
+- **Outing, hospital & arrival (`outing_hospital`)**: routine outing and notification phrases such as 「等等去醫院」「已經到醫院了」「剛到家」「麻煩開門」and matching Indonesian phrases (including `rs`).
+
+Design guardrails enforced by unit tests (`test/translate/commonPhrases.test.ts`):
+
+- **No clinical judgment or dosage rules**: diagnostic words, numeric readings, threshold judgments (e.g., "normal blood pressure"), and dosage changes are intentionally excluded so they always go through full LLM translation plus `safetyGuard`.
+- **No question-to-statement flips**: Indonesian bare `sudah + verb` phrases that frequently omit `?` (e.g., `sudah minum obat?`, `sudah ukur tekanan darah?`, `sudah ukur suhu?`, `sudah makan?`, `sudah ganti popok?`, `sudah mandi?`) are stored as questions so omitted punctuation leans toward the safer confirmation reading, while statement entries use explicit temporal/state markers (`belum`, `baru`, `tadi`, `sedang`, `lagi`, `mau`, `sebentar lagi`). In addition, `translateCommonPhrase` refuses to match a non-question entry when the input ends with `?`/`？` (e.g., 「已經吃藥了？」 or `sudah sampai rumah sakit?`), returning `null` so the LLM preserves the question tone.
+- **Safety, command, and language consistency**: every source and translation must return `[]` from `detectDangerSignals()`, avoid `/` prefixes and reserved `textCommands`, normalize to a unique non-empty key, and agree with `detectLanguageMode()` for audio transcription routing.
+
+Local common phrase replies intentionally append a short visible source marker: ` (Lokal)` when the output is Indonesian, and ` (本地)` when the output is Traditional Chinese. This is a private single-family deployment, so the marker is acceptable because it lets the family/developer confirm that fixed phrases are not spending external API calls. The marker is output-language-specific rather than input-language-specific so the person reading the LINE reply sees the label in the same language as the translation.
 
 Audio still requires one Gemini call for transcription, but the translation step now checks the same local phrase table before making the second Gemini call. This keeps the audio reply format with transcript + translation, while avoiding the extra external translation request for short fixed phrases.
 
