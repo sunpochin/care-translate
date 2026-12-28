@@ -147,19 +147,21 @@ const DOSE_UNIT_HEAD_CHARS = "顆粒錠片包袋匙湯茶滴瓶罐支管盒排�
 // 多字元劑量、重量、體積與時間單位需與單字元單位一起納入負向預查及獨立「半＋單位」規則，
 // 避免「每日一次半毫升」「每十二小時半毫升」「一顆半小時後吃」把頻率/劑量與後續半單位黏成 1.5 倍以上。
 const MULTI_CHAR_DOSE_OR_TIME_UNITS = "毫克|公克|毫升|微克|湯匙|茶匙|小時|鐘頭|分鐘|禮拜|星期"
+const SINGLE_CHAR_DOSE_OR_TIME_UNITS = `${DOSE_UNIT_HEAD_CHARS}克天日週周月年`
 const ASCII_DOSE_UNITS = "(?:[mM][lLgG]|[mM][cC][gG]|[cC][cC]|[iI][uU])(?![a-zA-Z])"
 const CHINESE_UNIT_PLUS_HALF_PATTERN = new RegExp(
-  `([${CHINESE_NUMERAL_CHARS}]+)(?:個半|(?:${MULTI_CHAR_DOSE_OR_TIME_UNITS}|[${DOSE_UNIT_HEAD_CHARS}天日週周月年歲岁度點点克次倍])半(?!(?:${MULTI_CHAR_DOSE_OR_TIME_UNITS}|[${DOSE_UNIT_HEAD_CHARS}克]|${ASCII_DOSE_UNITS})))`,
+  `([${CHINESE_NUMERAL_CHARS}]+)(?:個半|(?:${MULTI_CHAR_DOSE_OR_TIME_UNITS}|[${DOSE_UNIT_HEAD_CHARS}天日週周月年歲岁度點点克次倍])半(?!(?:${MULTI_CHAR_DOSE_OR_TIME_UNITS}|[${SINGLE_CHAR_DOSE_OR_TIME_UNITS}]|${ASCII_DOSE_UNITS})))`,
   "g"
 )
 const CHINESE_DIRECT_HALF_PATTERN = new RegExp(`([${CHINESE_NUMERAL_CHARS}]+)半`, "g")
 const STANDALONE_HALF_UNIT_PATTERN = new RegExp(
-  `半(?:${MULTI_CHAR_DOSE_OR_TIME_UNITS}|[${DOSE_UNIT_HEAD_CHARS}克天日週周月年]|${ASCII_DOSE_UNITS})`,
+  `半(?:${MULTI_CHAR_DOSE_OR_TIME_UNITS}|[${SINGLE_CHAR_DOSE_OR_TIME_UNITS}]|${ASCII_DOSE_UNITS})`,
   "g"
 )
 
-const parseChineseNumeral = (raw: string): number => {
+const parseChineseNumeral = (raw: string): number | null => {
   const chars = [...raw]
+  if (chars.length === 0) return null
   // 沒有單位字的連續數字（常見於年份「二〇二六」）是逐位寫法，不是相加。
   if (chars.length > 1 && chars.every((ch) => ch in CHINESE_DIGITS)) {
     return Number(chars.map((ch) => CHINESE_DIGITS[ch]).join(""))
@@ -167,6 +169,10 @@ const parseChineseNumeral = (raw: string): number => {
   let total = 0
   let section = 0
   let current = 0
+  let hasPendingNonZeroDigit = false
+  // 記錄最近一個沒有被「零／〇」隔開的位值單位（十／百／千／萬／億），讓「一百五」(=150)、
+  // 「一千五」(=1500)、「一萬五」(=15000) 這類省略尾字位值的常見簡稱保留正確進位，不被誤算成 105。
+  let lastUnit: number | null = null
   for (const ch of chars) {
     const sectionUnit = CHINESE_SECTION_UNITS[ch]
     if (sectionUnit !== undefined) {
@@ -174,6 +180,8 @@ const parseChineseNumeral = (raw: string): number => {
       total += (base === 0 ? 1 : base) * sectionUnit
       section = 0
       current = 0
+      hasPendingNonZeroDigit = false
+      lastUnit = sectionUnit
       continue
     }
     const unit = CHINESE_UNITS[ch]
@@ -181,11 +189,27 @@ const parseChineseNumeral = (raw: string): number => {
       // 「十二」開頭沒有係數時代表 1×10。
       section += (current === 0 ? 1 : current) * unit
       current = 0
+      hasPendingNonZeroDigit = false
+      lastUnit = unit
     } else {
-      current = CHINESE_DIGITS[ch] ?? 0
+      const digit = CHINESE_DIGITS[ch]
+      if (digit === undefined) return null
+      if (digit === 0) {
+        // 含單位的數字中不該在非零係數後緊接「零」（如「一百五零」），保守排除不放行。
+        if (hasPendingNonZeroDigit) return null
+        current = 0
+        lastUnit = null
+        continue
+      }
+      // 含單位的數字若出現連續兩個非零數字（如「一百五六」），語意不明確，保守排除不放行。
+      if (hasPendingNonZeroDigit) return null
+      current = digit
+      hasPendingNonZeroDigit = true
     }
   }
-  return total + section + current
+  const trailingValue =
+    hasPendingNonZeroDigit && lastUnit !== null ? current * (lastUnit / 10) : current
+  return total + section + trailingValue
 }
 
 const parseSimpleChineseDecimalOrInt = (raw: string): number | null => {
@@ -200,6 +224,7 @@ const parseSimpleChineseDecimalOrInt = (raw: string): number | null => {
   if (intPart.length === 0 || fracChars.length === 0) return null
   if (!fracChars.every((ch) => ch in CHINESE_DIGITS)) return null
   const whole = parseChineseNumeral(intPart)
+  if (whole === null) return null
   const fraction = fracChars.map((ch) => CHINESE_DIGITS[ch]).join("")
   return Number(`${whole}.${fraction}`)
 }
@@ -221,9 +246,10 @@ const parseChineseNumeralToken = (raw: string): number | null => {
     if (mixedParts.length !== 2) return null
     const [wholeRaw = "", fractionRaw = ""] = mixedParts
     if (wholeRaw.length === 0 || /[點点]|分之/.test(wholeRaw)) return null
+    const whole = parseChineseNumeral(wholeRaw)
     const fraction = parseChineseFraction(fractionRaw)
-    if (fraction === null) return null
-    return parseChineseNumeral(wholeRaw) + fraction
+    if (whole === null || fraction === null) return null
+    return whole + fraction
   }
   if (raw.includes("分之")) return parseChineseFraction(raw)
   return parseSimpleChineseDecimalOrInt(raw)

@@ -327,7 +327,9 @@ describe("photoGuard（Issue #72）", () => {
       { raw: "每日一次半mg", trans: "Minum 1.5 mg sehari", sum: "每日 1.5 mg" },
       { raw: "每日一次半cc", trans: "Minum 1.5 cc sehari", sum: "每日 1.5 cc" },
       { raw: "一次半克", trans: "Minum 1.5 g sekali", sum: "一次 1.5 克" },
-      { raw: "每次一顆半小時後吃", trans: "Minum 1.5 tablet", sum: "每次 1.5 顆" }
+      { raw: "每次一顆半小時後吃", trans: "Minum 1.5 tablet", sum: "每次 1.5 顆" },
+      { raw: "每次一顆半天後再吃", trans: "1.5 tablet sekali minum", sum: "每次 1.5 顆" },
+      { raw: "每次一顆半月後回診", trans: "1.5 tablet sekali minum", sum: "每次 1.5 顆" }
     ]
 
     for (const c of fusedCases) {
@@ -354,6 +356,12 @@ describe("photoGuard（Issue #72）", () => {
       buildText("每日一次半毫升", "1 kali sehari, 0.5 ml", "每日 1 次 0.5 毫升", "無"),
       buildText("每日一次半ml", "1 kali sehari, 0.5 ml", "每日 1 次 0.5 ml", "無"),
       buildText("每次一顆半小時後吃", "1 tablet, 0.5 jam", "每次 1 顆，0.5 小時後吃", "無"),
+      buildText(
+        "每次一顆半天後再吃",
+        "1 tablet, minum lagi setelah 0.5 hari",
+        "每次 1 顆，0.5 天後再吃",
+        "無"
+      ),
       buildText("每次零點五顆半小時前吃", "0.5 tablet, 0.5 jam", "每次 0.5 顆，0.5 小時前吃", "無"),
       buildText("每次一克半", "1.5 g sekali minum", "每次 1.5 克", "無"),
       buildText("等待一個半小時", "Tunggu 1.5 jam", "等待 1.5 小時", "無")
@@ -361,6 +369,50 @@ describe("photoGuard（Issue #72）", () => {
 
     for (const valid of validCases) {
       expect(applyPhotoGuard(valid, FALLBACK).failureType).toBeUndefined()
+    }
+  })
+
+  it("中文整數簡稱（如一百五、一千五、一萬五）應保留位值為 150／1500／15000，不得誤算成 105 或放行錯誤讀數", () => {
+    const bpAbbrevMismatch = applyPhotoGuard(
+      buildText("收縮壓一百五毫米汞柱", "Tekanan sistolik 105 mmHg", "收縮壓 105 mmHg", "無"),
+      FALLBACK
+    )
+    expect(bpAbbrevMismatch.failureType).toBe("number_mismatch")
+    expect(bpAbbrevMismatch.mismatchedSections).toEqual(["summary", "translation"])
+
+    const thousandAbbrevMismatch = applyPhotoGuard(
+      buildText("每日一千五單位", "1005 unit sehari", "每日 1005 單位", "無"),
+      FALLBACK
+    )
+    expect(thousandAbbrevMismatch.failureType).toBe("number_mismatch")
+    expect(thousandAbbrevMismatch.mismatchedSections).toEqual(["summary", "translation"])
+
+    const tenThousandAbbrevMismatch = applyPhotoGuard(
+      buildText("總量一萬五單位", "10005 unit", "總量 10005 單位", "無"),
+      FALLBACK
+    )
+    expect(tenThousandAbbrevMismatch.failureType).toBe("number_mismatch")
+    expect(tenThousandAbbrevMismatch.mismatchedSections).toEqual(["summary", "translation"])
+
+    const ambiguousDigitsMismatch = applyPhotoGuard(
+      buildText("收縮壓一百五六", "106 mmHg", "收縮壓 106 mmHg", "無"),
+      FALLBACK
+    )
+    expect(ambiguousDigitsMismatch.failureType).toBe("number_mismatch")
+    expect(ambiguousDigitsMismatch.mismatchedSections).toEqual(["summary", "translation"])
+
+    const validAbbrevCases = [
+      buildText("收縮壓一百五毫米汞柱", "Tekanan sistolik 150 mmHg", "收縮壓 150 mmHg", "無"),
+      buildText("收縮壓一百零五毫米汞柱", "Tekanan sistolik 105 mmHg", "收縮壓 105 mmHg", "無"),
+      buildText("每日一千五單位", "1500 unit sehari", "每日 1500 單位", "無"),
+      buildText("每日一千二百五單位", "1250 unit sehari", "每日 1250 單位", "無"),
+      buildText("總量一萬五單位", "15000 unit", "總量 15000 單位", "無"),
+      buildText("總量一萬零五單位", "10005 unit", "總量 10005 單位", "無"),
+      buildText("西元二〇二六年", "Tahun 2026", "2026 年", "無")
+    ]
+
+    for (const valid of validAbbrevCases) {
+      expect(applyPhotoGuard(valid, FALLBACK).failureType, valid).toBeUndefined()
     }
   })
 })
