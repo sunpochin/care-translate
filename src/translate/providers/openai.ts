@@ -18,7 +18,7 @@ export const openaiProvider: TranslationProvider = {
     if (!env.OPENAI_API_KEY) return Promise.resolve(null)
 
     return callOpenAI(
-      buildTranslationPrompt(request.mode, request.text),
+      buildTranslationPrompt(request.mode, request.text, request.context),
       env.OPENAI_API_KEY,
       env.OPENAI_TEXT_MODEL,
       // 額度依原文長度換算，不再是固定 512：reasoning token 跟譯文共用這個額度，

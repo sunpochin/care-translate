@@ -6,6 +6,7 @@ import type { Env } from "../config/env"
 import { safeLog } from "../privacy/logGuard"
 import { sendThrottledAlert } from "../ops/alert"
 import type { LanguageMode } from "./languageDetect"
+import type { ShortContextEntry } from "./shortContext"
 import {
   calculateProviderUnits,
   type InlineMedia,
@@ -54,6 +55,8 @@ type TextTranslationTask = Extract<TranslationTask, "text" | "audio">
 export interface TranslationRunOptions {
   // chain 全數失敗時要不要主動推播告警。見 runChain 的說明。
   alertOnExhausted?: boolean
+  // 極短窗對話上下文；僅在 SHORT_CONTEXT_ENABLED 開啟且為聊天文字任務時由 handler 傳入。
+  context?: readonly ShortContextEntry[]
 }
 
 // registry 可注入，讓測試與未來的 provider 比較腳本能塞假的或額外的 provider，不必動全域清單。
@@ -164,12 +167,20 @@ export const createProviderRouter = (registry: readonly TranslationProvider[]) =
     options: TranslationRunOptions = {}
   ): Promise<ProviderOutcome> => {
     const logLabel = task === "audio" ? "audio_translation" : "text"
+    const { context, ...runOptions } = options
     return runChain(
       task,
       logLabel,
       env,
-      (provider) => provider.translateText?.({ mode, text, logLabel }, env),
-      options
+      (provider) =>
+        // 空上下文時不附帶多餘欄位，避免破壞既有 provider 請求形狀與呼叫斷言。
+        provider.translateText?.(
+          context && context.length > 0
+            ? { mode, text, logLabel, context }
+            : { mode, text, logLabel },
+          env
+        ),
+      runOptions
     )
   }
 

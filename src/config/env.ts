@@ -49,6 +49,10 @@ export interface Env {
   // 預設視為開啟（沒設定、拼錯都當作開啟），要暫停金絲雀才需要明確寫 "false"／"0"，
   // 跟 PAYMENTS_ENABLED 的 fail-closed 方向相反：這裡關掉是暫時止吵，不是安全防線。
   CANARY_ENABLED?: string
+
+  // 極短窗對話上下文開關（僅存 Cloudflare KV、180 秒 TTL）。
+  // 預設關閉（fail-closed），避免未經確認就改變正式環境翻譯 prompt 或額外讀寫 KV。
+  SHORT_CONTEXT_ENABLED?: string
 }
 
 // fail-closed：只有明確寫 "true"／"1" 才算開啟，變數沒設定、拼錯或寫成 "false" 都當作關閉。
@@ -63,4 +67,10 @@ export const isPaymentsEnabled = (env: Env): boolean => {
 export const isCanaryEnabled = (env: Env): boolean => {
   const raw = env.CANARY_ENABLED?.trim().toLowerCase()
   return raw !== "false" && raw !== "0"
+}
+
+// fail-closed：只有明確寫 "true"／"1" 才啟用極短窗對話上下文，避免漏設或拼錯時意外把歷史短句送進外部模型。
+export const isShortContextEnabled = (env: Env): boolean => {
+  const raw = env.SHORT_CONTEXT_ENABLED?.trim().toLowerCase()
+  return raw === "true" || raw === "1"
 }
