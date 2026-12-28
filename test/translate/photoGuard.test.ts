@@ -315,4 +315,52 @@ describe("photoGuard（Issue #72）", () => {
     expect(eatHalfLeak.failureType).toBe("number_mismatch")
     expect(eatHalfLeak.mismatchedSections).toEqual(["summary", "translation"])
   })
+
+  it("頻率或劑量後緊接半＋重量／體積／時間單位，以及中文小數接半單位，不得誤合出 1.5 或 5.5 等倍數劑量", () => {
+    const fusedCases = [
+      { raw: "每日一次半毫升", trans: "Minum 1.5 ml sehari", sum: "每日 1.5 毫升" },
+      { raw: "每日一次半毫克", trans: "Minum 1.5 mg sehari", sum: "每日 1.5 毫克" },
+      { raw: "每日兩次半公克", trans: "Minum 2.5 g sehari", sum: "每日 2.5 公克" },
+      { raw: "每八小時半毫克", trans: "Minum 8.5 mg tiap 8 jam", sum: "每 8 小時 8.5 毫克" },
+      { raw: "每十二小時半毫升", trans: "Minum 12.5 ml tiap 12 jam", sum: "每 12 小時 12.5 毫升" },
+      { raw: "每日一次半ml", trans: "Minum 1.5 ml sehari", sum: "每日 1.5 ml" },
+      { raw: "每日一次半mg", trans: "Minum 1.5 mg sehari", sum: "每日 1.5 mg" },
+      { raw: "每日一次半cc", trans: "Minum 1.5 cc sehari", sum: "每日 1.5 cc" },
+      { raw: "一次半克", trans: "Minum 1.5 g sekali", sum: "一次 1.5 克" },
+      { raw: "每次一顆半小時後吃", trans: "Minum 1.5 tablet", sum: "每次 1.5 顆" }
+    ]
+
+    for (const c of fusedCases) {
+      const res = applyPhotoGuard(buildText(c.raw, c.trans, c.sum, "無"), FALLBACK)
+      expect(res.failureType, c.raw).toBe("number_mismatch")
+      expect(res.mismatchedSections, c.raw).toEqual(["summary", "translation"])
+    }
+
+    const decimalTailLeak = applyPhotoGuard(
+      buildText("每次零點五顆半小時前吃", "Minum 5.5 tablet", "每次 5.5 顆", "無"),
+      FALLBACK
+    )
+    expect(decimalTailLeak.failureType).toBe("number_mismatch")
+    expect(decimalTailLeak.mismatchedSections).toEqual(["summary", "translation"])
+
+    const decimalTailZeroLeak = applyPhotoGuard(
+      buildText("每次零點五顆半小時前吃", "Minum 0 tablet", "每次 0 顆", "無"),
+      FALLBACK
+    )
+    expect(decimalTailZeroLeak.failureType).toBe("number_mismatch")
+    expect(decimalTailZeroLeak.mismatchedSections).toEqual(["summary", "translation"])
+
+    const validCases = [
+      buildText("每日一次半毫升", "1 kali sehari, 0.5 ml", "每日 1 次 0.5 毫升", "無"),
+      buildText("每日一次半ml", "1 kali sehari, 0.5 ml", "每日 1 次 0.5 ml", "無"),
+      buildText("每次一顆半小時後吃", "1 tablet, 0.5 jam", "每次 1 顆，0.5 小時後吃", "無"),
+      buildText("每次零點五顆半小時前吃", "0.5 tablet, 0.5 jam", "每次 0.5 顆，0.5 小時前吃", "無"),
+      buildText("每次一克半", "1.5 g sekali minum", "每次 1.5 克", "無"),
+      buildText("等待一個半小時", "Tunggu 1.5 jam", "等待 1.5 小時", "無")
+    ]
+
+    for (const valid of validCases) {
+      expect(applyPhotoGuard(valid, FALLBACK).failureType).toBeUndefined()
+    }
+  })
 })

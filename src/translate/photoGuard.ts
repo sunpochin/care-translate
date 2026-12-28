@@ -144,13 +144,17 @@ const CHINESE_NUMERAL_TOKEN_PATTERN = new RegExp(
 // 「個半」後面本來就會接名詞（一個半月、一個半小時）；其他量詞若「半」後面緊接另一個劑量量詞（如「一次半顆」），
 // 代表「半」屬於下一個詞組（一次 + 半顆），用負向預查保留給下面的獨立「半＋量詞」規則處理。
 const DOSE_UNIT_HEAD_CHARS = "顆粒錠片包袋匙湯茶滴瓶罐支管盒排格杯碗個"
+// 多字元劑量、重量、體積與時間單位需與單字元單位一起納入負向預查及獨立「半＋單位」規則，
+// 避免「每日一次半毫升」「每十二小時半毫升」「一顆半小時後吃」把頻率/劑量與後續半單位黏成 1.5 倍以上。
+const MULTI_CHAR_DOSE_OR_TIME_UNITS = "毫克|公克|毫升|微克|湯匙|茶匙|小時|鐘頭|分鐘|禮拜|星期"
+const ASCII_DOSE_UNITS = "(?:[mM][lLgG]|[mM][cC][gG]|[cC][cC]|[iI][uU])(?![a-zA-Z])"
 const CHINESE_UNIT_PLUS_HALF_PATTERN = new RegExp(
-  `([${CHINESE_NUMERAL_CHARS}]+)(?:個半|(?:湯匙|茶匙|小時|鐘頭|分鐘|禮拜|星期|毫克|公克|毫升|[${DOSE_UNIT_HEAD_CHARS}天日週周月年歲岁度點点克次倍])半(?![${DOSE_UNIT_HEAD_CHARS}]))`,
+  `([${CHINESE_NUMERAL_CHARS}]+)(?:個半|(?:${MULTI_CHAR_DOSE_OR_TIME_UNITS}|[${DOSE_UNIT_HEAD_CHARS}天日週周月年歲岁度點点克次倍])半(?!(?:${MULTI_CHAR_DOSE_OR_TIME_UNITS}|[${DOSE_UNIT_HEAD_CHARS}克]|${ASCII_DOSE_UNITS})))`,
   "g"
 )
 const CHINESE_DIRECT_HALF_PATTERN = new RegExp(`([${CHINESE_NUMERAL_CHARS}]+)半`, "g")
 const STANDALONE_HALF_UNIT_PATTERN = new RegExp(
-  `半(?:湯匙|茶匙|小時|鐘頭|分鐘|禮拜|星期|[${DOSE_UNIT_HEAD_CHARS}天日週周月年])`,
+  `半(?:${MULTI_CHAR_DOSE_OR_TIME_UNITS}|[${DOSE_UNIT_HEAD_CHARS}克天日週周月年]|${ASCII_DOSE_UNITS})`,
   "g"
 )
 
@@ -230,21 +234,35 @@ const extractChineseNumerals = (text: string): number[] => {
   let remaining = text
 
   // 1. 先抽出「<整數><量詞>半」（如「一顆半」→ 1.5、「兩湯匙半」→ 2.5、「一個半小時」→ 1.5），避免整數被單獨拆出。
-  remaining = remaining.replace(CHINESE_UNIT_PLUS_HALF_PATTERN, (_full, numRaw: string) => {
-    const base = parseSimpleChineseDecimalOrInt(numRaw)
-    if (base !== null && Number.isInteger(base)) {
-      values.push(base + 0.5)
+  // 若前面緊接「點／点／分之／又」，代表這段是中文小數、分數或帶分數的尾段（如「零點五顆半小時」），
+  // 不得從中截出整數部分而漏掉小數點或分數。
+  remaining = remaining.replace(
+    CHINESE_UNIT_PLUS_HALF_PATTERN,
+    (full, numRaw: string, offset: number, source: string) => {
+      if (/(?:[點点]|分之|又)$/.test(source.slice(0, offset))) {
+        return full
+      }
+      const base = parseSimpleChineseDecimalOrInt(numRaw)
+      if (base !== null && Number.isInteger(base)) {
+        values.push(base + 0.5)
+      }
+      return " "
     }
-    return " "
-  })
+  )
 
-  // 2. 處理直接相連的「一半」（0.5）或其他「<數字>半」（整段遮掉避免拆出 1）。
-  remaining = remaining.replace(CHINESE_DIRECT_HALF_PATTERN, (_full, numRaw: string) => {
-    if (numRaw === "一") {
-      values.push(0.5)
+  // 2. 處理直接相連的「一半」（0.5）或其他「<數字>半」（整段遮掉避免拆出 1），同樣避開小數／分數尾段。
+  remaining = remaining.replace(
+    CHINESE_DIRECT_HALF_PATTERN,
+    (full, numRaw: string, offset: number, source: string) => {
+      if (/(?:[點点]|分之|又)$/.test(source.slice(0, offset))) {
+        return full
+      }
+      if (numRaw === "一") {
+        values.push(0.5)
+      }
+      return " "
     }
-    return " "
-  })
+  )
 
   // 3. 獨立的「半顆」「半包」「半小時」代表 0.5。
   remaining = remaining.replace(STANDALONE_HALF_UNIT_PATTERN, () => {
