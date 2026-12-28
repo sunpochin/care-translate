@@ -12,6 +12,8 @@ export interface Env {
   GEMINI_PHOTO_MODEL?: string
   OPENAI_API_KEY?: string
   OPENAI_TEXT_MODEL?: string
+  // Optional: 專用翻譯 API（Google Cloud Translation v2）基準對照用；caregiverTone 為 false，目前不會進正式流量。
+  GOOGLE_TRANSLATE_API_KEY?: string
   ALLOWED_USER_IDS?: string
   ALLOWED_GROUP_IDS?: string
   EMERGENCY_CONTACT?: string
