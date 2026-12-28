@@ -55,6 +55,10 @@ describe("detectLanguageMode", () => {
   it("returns unknown for pure numbers or punctuation", () => {
     expect(detectLanguageMode("12:30 !!")).toBe("unknown")
   })
+
+  it("keeps all-caps English drug names mixed with Chinese as zh when no Indonesian cue appears", () => {
+    expect(detectLanguageMode("停用 TYLENOL EXTRA STRENGTH FORTE")).toBe("zh")
+  })
 })
 
 describe("isNumericOnlyContent", () => {

@@ -1,4 +1,4 @@
-// 檔案用途：驗證 Issue #72 的照片辨識輸出守門——四段標題完整性與中文摘要數字一致性檢查。
+// 檔案用途：驗證 Issue #72 的照片辨識輸出守門——四段標題完整性與中文摘要／印尼文譯文雙向數字一致性檢查。
 // 所在層：test/translate，保護 src/translate/photoGuard.ts 的純字串處理邏輯。
 // 主要關聯：四段標題字串取自 src/gemini/prompt.ts 的 PHOTO_INSTRUCTION，與 test/webhook/photoHandler.test.ts 互補。
 
@@ -750,11 +750,31 @@ describe("photoGuard（Issue #72）", () => {
     expect(eyeDropRange.mismatchedSections).toEqual(["summary", "translation"])
   })
 
-  it("半＋公升／公分／小匙／大匙／小包／大包／量／劑不得與前一個次數誤併為 1.5", () => {
-    const units = ["公升", "公分", "小匙", "大匙", "小包", "大包", "劑"]
+  it("半＋公升／公分／小匙／大匙／小包／大包／單位／量／劑／份／丸／貼／噴／下／秒／膠囊／mm／ug 不得與前一個次數誤併為 1.5", () => {
+    const units = [
+      "公升",
+      "公分",
+      "小匙",
+      "大匙",
+      "小包",
+      "大包",
+      "單位",
+      "量",
+      "劑",
+      "份",
+      "丸",
+      "貼",
+      "噴",
+      "下",
+      "秒",
+      "膠囊",
+      " mm",
+      " ug",
+      " μg"
+    ]
     for (const unit of units) {
       const mergedLeak = applyPhotoGuard(
-        buildText(`每日一次半${unit}`, `1.5 ${unit}`, `每日 1.5 ${unit}`, "無"),
+        buildText(`每日一次半${unit}`, `1.5${unit.trim()}`, `每日 1.5${unit.trim()}`, "無"),
         FALLBACK
       )
       expect(mergedLeak.failureType, unit).toBe("number_mismatch")
@@ -768,12 +788,146 @@ describe("photoGuard（Issue #72）", () => {
     }
   })
 
-  it("印尼文譯文大量幻覺數字時警告文字應截斷列出數量並維持精簡", () => {
+  it("OCR 點前空白、時段＋一點五單位／顆／mm／ug／分鐘、省略前導零誤判與非數詞慣用語皆須正確把關", () => {
+    // 1. OCR 在數字與「點」間插入空白不得拆成整數 + 0.x。
+    const ocrSpaced = [
+      ["一 點五毫克", "1.5 mg", "5 mg"],
+      ["一\n點五毫克", "1.5 mg", "0.5 mg"],
+      ["零 點五毫克", "0.5 mg", "0 mg"],
+      ["零 點五％", "0.5%", "0%"],
+      ["三 點 二五毫克", "3.25 mg", "0.25 mg"]
+    ] as const
+    for (const [src, ok, bad] of ocrSpaced) {
+      expect(
+        applyPhotoGuard(buildText(src, ok, ok, "無"), FALLBACK).failureType,
+        `${src} ok`
+      ).toBeUndefined()
+      expect(
+        applyPhotoGuard(buildText(src, bad, bad, "無"), FALLBACK).failureType,
+        `${src} bad`
+      ).toBe("number_mismatch")
+    }
+
+    // 2. 早上一點五單位／顆／湯匙／ug／mm／睡前一點五分鐘不可拆成鐘點放行 5。
+    const nonClockDecimals = [
+      "早上一點五單位",
+      "早上一點五顆",
+      "晚上兩點五顆",
+      "早上一點五湯匙",
+      "早上一點五 ug",
+      "早上一點五 mm",
+      "睡前一點五分鐘"
+    ]
+    for (const src of nonClockDecimals) {
+      const leak = applyPhotoGuard(buildText(src, "5", "5", "無"), FALLBACK)
+      expect(leak.failureType, `${src} leak`).toBe("number_mismatch")
+    }
+    expect(
+      applyPhotoGuard(buildText("早上一點五單位", "1.5 unit", "1.5 單位", "無"), FALLBACK)
+        .failureType
+    ).toBeUndefined()
+    expect(
+      applyPhotoGuard(buildText("早上八點五分", "Jam 8:05", "8 點 5 分", "無"), FALLBACK)
+        .failureType
+    ).toBeUndefined()
+
+    // 3. kg／cm／mm 省略前導零小數應統一解析為 0.5 而非 5。
+    for (const unit of ["kg", "cm", "mm"]) {
+      const leak = applyPhotoGuard(
+        buildText(`每次點五 ${unit}`, `5 ${unit}`, `5 ${unit}`, "無"),
+        FALLBACK
+      )
+      expect(leak.failureType, `點五 ${unit} leak`).toBe("number_mismatch")
+      const valid = applyPhotoGuard(
+        buildText(`每次點五 ${unit}`, `0.5 ${unit}`, `0.5 ${unit}`, "無"),
+        FALLBACK
+      )
+      expect(valid.failureType, `點五 ${unit} valid`).toBeUndefined()
+    }
+
+    // 4. 晚點／早點／吃點／喝點／痛點／紅點／時間點／清點／容器量詞不可誤轉 0.1。
+    const notLeadingDecimal = [
+      ["晚點一顆", "0.1 tablet"],
+      ["早點一顆", "0.1 tablet"],
+      ["早點一包", "0.1 bungkus"],
+      ["貼於痛點一片", "0.1 lembar"],
+      ["紅點一片", "0.1 lembar"],
+      ["時間點一顆", "0.1 tablet"],
+      ["吃點一碗粥", "0.1 mangkok"],
+      ["多喝點一杯水", "0.1 gelas"],
+      ["痛點一個位置", "0.1"],
+      ["清點三個藥袋", "0.3 bungkus"],
+      ["每次點一瓶", "0.1 botol"]
+    ] as const
+    for (const [src, bad] of notLeadingDecimal) {
+      expect(
+        applyPhotoGuard(buildText(src, bad, bad, "無"), FALLBACK).failureType,
+        `${src} bad`
+      ).toBe("number_mismatch")
+    }
+
+    // 5. 非數詞慣用語不得污染允許集合；「三餐飯後」須允許 3。
+    const idiomaticLeaks = [
+      ["萬一量血壓", "11000"],
+      ["萬一回診", "11000"],
+      ["萬分小心", "10000"],
+      ["十分嚴重請注意", "10 mg"],
+      ["百分比", "100"],
+      ["休息一下再吃", "1 tablet"],
+      ["搖一下", "1 tablet"],
+      ["有一點頭暈", "1 tablet"],
+      ["晚一點吃", "1 tablet"],
+      ["多喝一點水", "1 tablet"],
+      ["一時忘記", "1 tablet"],
+      ["一度發燒", "1 tablet"],
+      ["這一點二位", "1.2"]
+    ] as const
+    for (const [src, bad] of idiomaticLeaks) {
+      expect(
+        applyPhotoGuard(buildText(src, bad, bad, "無"), FALLBACK).failureType,
+        `${src} bad`
+      ).toBe("number_mismatch")
+    }
+    expect(
+      applyPhotoGuard(buildText("這一點，一點五毫克", "1 mg", "1 毫克", "無"), FALLBACK).failureType
+    ).toBe("number_mismatch")
+    expect(
+      applyPhotoGuard(buildText("這一點，一點五毫克", "1.5 mg", "1.5 毫克", "無"), FALLBACK)
+        .failureType
+    ).toBeUndefined()
+    expect(
+      applyPhotoGuard(
+        buildText("三餐飯後一顆", "3 kali sehari, 1 tablet", "三餐 1 顆", "無"),
+        FALLBACK
+      ).failureType
+    ).toBeUndefined()
+  })
+
+  it("印尼文譯文大量幻覺數字或超長單一數字 token 時警告文字應截斷列出並維持精簡", () => {
     const manyNumbers = Array.from({ length: 25 }, (_, i) => i + 100).join(", ")
     const result = applyPhotoGuard(buildText("每日一顆", manyNumbers, "每日 1 顆", "無"), FALLBACK)
     expect(result.failureType).toBe("number_mismatch")
     expect(result.text).toContain("(+17 lainnya)")
     expect(result.text).toContain("等（共 25 個）")
     expect(result.text).not.toContain("124、")
+
+    const hugeToken = "9".repeat(4500)
+    const hugeResult = applyPhotoGuard(
+      buildText("每日一顆", hugeToken, "每日 1 顆", "無"),
+      FALLBACK
+    )
+    expect(hugeResult.failureType).toBe("number_mismatch")
+    const warningLines = hugeResult.text
+      .split("\n")
+      .filter((line) => line.startsWith("⚠️"))
+      .join("\n")
+    expect(warningLines).toContain(`${"9".repeat(32)}…`)
+    expect(warningLines).not.toContain("9".repeat(100))
+  })
+
+  it("長串連續中文數字無「半」字時不得觸發 O(N^2) 回溯", () => {
+    const start = Date.now()
+    applyPhotoGuard(buildText(`${"一".repeat(10_000)}X`, "1", "1", "無"), FALLBACK)
+    expect(Date.now() - start).toBeLessThan(1_000)
   })
 })

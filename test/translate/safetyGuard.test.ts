@@ -325,5 +325,9 @@ describe("appendUrgentWarningIfNeeded", () => {
 
     expect(result.length).toBeLessThanOrEqual(5000)
     expect(result.endsWith(`${URGENT_WARNING}\n若情況緊急請撥打：0912-345-678`)).toBe(true)
+
+    const hugeContact = appendUrgentWarningIfNeeded("阿公胸痛", "翻譯", "0".repeat(5200))
+    expect(hugeContact.length).toBeLessThanOrEqual(5000)
+    expect(hugeContact).toContain(URGENT_WARNING)
   })
 })

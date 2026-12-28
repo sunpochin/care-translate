@@ -257,9 +257,14 @@ const countIndonesianEvidenceWords = (withoutUrls: string): number => {
   ).length
   if (titleCaseCueCount > 0) return titleCaseCueCount
 
-  // 若看護整句開全大寫輸入（如「NENEK SUDAH MINUM OBAT 普拿疼 TADI PAGI」），單字數明顯多時仍保留判斷能力。
+  // 若看護整句開全大寫輸入（如「NENEK SUDAH MINUM OBAT 普拿疼 TADI PAGI」），仍須命中至少一個印尼文常用詞，
+  // 避免「停用 TYLENOL EXTRA STRENGTH FORTE」等全大寫英文藥名夾中文被誤判成印尼文。
   const allCapsWords = candidateWords.filter((word) => /^[A-Z]{2,}(?:-[A-Z]{2,})*$/.test(word))
-  if (allCapsWords.length === candidateWords.length && allCapsWords.length >= 4) {
+  if (
+    allCapsWords.length === candidateWords.length &&
+    allCapsWords.length >= 4 &&
+    allCapsWords.some((word) => INDONESIAN_PROSE_CUES.has(word.toLowerCase()))
+  ) {
     return allCapsWords.length
   }
   return 0

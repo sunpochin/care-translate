@@ -134,8 +134,8 @@ const extractNumberKeys = (text: string): string[] =>
 
 // 藥袋原文常用中文數字（「每日三次」），印尼文翻譯則幾乎一定寫成阿拉伯數字（「3 kali sehari」）。
 // 只用阿拉伯數字當原文集合的話，印尼文方向的檢查幾乎每張藥袋都會誤報，所以原文額外加入中文數字的值。
-// 這只會「放寬」原文集合（例如「一般」也會貢獻 1），不會讓原本一致的輸出變成不一致；只處理到千位，
-// 「半」、萬以上等寫法不處理（輸出若寫 1,5 或 0.5 會被提醒，屬於可接受的多提醒）。
+// 裸中文整數仍須緊鄰單位、頻率、量詞或區間脈絡（避免「一般」「萬一」「十分」等詞污染允許集合），
+// 並支援「半」、省略前導零小數、分數、百分比與萬／億等常見藥袋寫法。
 const CHINESE_DIGITS: Record<string, number> = {
   零: 0,
   〇: 0,
@@ -161,21 +161,24 @@ const CHINESE_SECTION_UNITS: Record<string, number> = {
 const CHINESE_DECIMAL_DIGIT_CHARS = "零〇一二三四五六七八九"
 const CHINESE_DECIMAL_DIGIT_SET = new Set([...CHINESE_DECIMAL_DIGIT_CHARS])
 const CHINESE_NUMERAL_CHARS = "零〇一二兩两三四五六七八九十百千萬万億亿"
+// 統一維護 ASCII 劑量與量測單位，避免前導省略零小數、連續單位判斷與「半＋單位」清單彼此漂移。
+const ASCII_DOSE_UNITS =
+  "(?:[mM][lLgG]|[mM][cC][gG]|[cC][cC]|[iI][uU]|[kK][gG]|[cC][mM]|[mM][mM]|[uUμµ][gG]|[gGlL])(?![a-zA-Z])"
 // 省略整數前導零的中文小數（如「每次點五毫克」「點二五顆」「點五％」）；
-// 必須先抓完整個中文字串再檢查是否全為小數數位，並要求緊接量測／劑量／百分比單位（排除「滴」動詞用法與「重點一」名詞用法），
-// 避免「睡前點二十滴」「重點一」「重點五」「每次點一至兩滴」被誤判成 0.2／0.1／0.5。
-const CHINESE_LEADING_DECIMAL_UNITS =
-  "(?:毫克|公克|毫升|微克|公升|公斤|公分|公尺|毫米|湯匙|茶匙|小匙|大匙|小包|大包|單位|[顆粒錠片包袋匙瓶罐支管盒排格杯碗個量劑倍升克]|[mM][lLgG](?![a-zA-Z])|[mM][cC][gG](?![a-zA-Z])|[cC][cC](?![a-zA-Z])|[iI][uU](?![a-zA-Z])|[gGlL](?![a-zA-Z])|[%％‰])"
+// 必須先抓完整個中文字串再檢查是否全為小數數位，排除「晚點一顆」「早點一包」「吃點一碗粥」「痛點一個」等日常／動詞用法，
+// 並刻意不收容器量詞（瓶／罐／杯／碗／個等）與裸「滴」，避免「每次點一瓶」「重點一」「每次點一至兩滴」被誤判成 0.1／0.5。
+const CHINESE_LEADING_DECIMAL_UNITS = `(?:毫克|公克|毫升|微克|公升|公斤|公分|公尺|毫米|湯匙|茶匙|小匙|大匙|小包|大包|單位|膠囊|[顆粒錠片包袋匙量劑倍升克]|${ASCII_DOSE_UNITS}|[%％‰])`
 const CHINESE_LEADING_DECIMAL_PATTERN = new RegExp(
-  `(?<![${CHINESE_NUMERAL_CHARS}\\d０-９重缺優特論視焦要賣買看考難熱亮起終地站據節試])[點点]\\s*([${CHINESE_NUMERAL_CHARS}]+)(?![${CHINESE_NUMERAL_CHARS}])(?=[ \\t]*${CHINESE_LEADING_DECIMAL_UNITS})`,
+  `(?<![${CHINESE_NUMERAL_CHARS}\\d０-９重缺優特論視焦要賣買看考難熱亮起終地站據節試晚早吃喝多少清盤痛快補紅間])[點点]\\s*([${CHINESE_NUMERAL_CHARS}]+)(?![${CHINESE_NUMERAL_CHARS}])(?=[ \\t]*${CHINESE_LEADING_DECIMAL_UNITS})`,
   "g"
 )
 // 只收明確表示「鐘點時刻」的一天時段前綴；刻意排除「睡前」「每早」「每晚」「夜間」「早晨」，
 // 因為藥袋上「睡前一點五毫克」「睡前一點二五毫克」是指劑量 1.5／1.25，不是凌晨一點。
 const TIME_OF_DAY_PREFIX_PATTERN = /(?:早上|上午|中午|下午|傍晚|晚上|清晨|半夜|凌晨)[ \t]*$/
-// 連續量測單位前綴（用於排除鐘點拆解：例如「一點五毫克」「一點二五 mg」一定是小數劑量而非時刻）。
-const CONTINUOUS_DOSE_UNIT_AFTER_PATTERN =
-  /^[ \t]*(?:毫克|公克|毫升|微克|公升|公斤|公分|公尺|毫米|(?:mg|mcg|ml|cc|iu|kg|cm|g|l)(?![a-zA-Z]))/i
+// 連續量測單位前綴（用於排除鐘點拆解：例如「一點五毫克」「一點二五 mg」「一點五 ug」「一點五 mm」一定是小數劑量而非時刻）。
+const CONTINUOUS_DOSE_UNIT_AFTER_PATTERN = new RegExp(
+  `^[ \\t]*(?:毫克|公克|毫升|微克|公升|公斤|公分|公尺|毫米|${ASCII_DOSE_UNITS})`
+)
 // 把「點／点」「分之」「又」以及「萬／億」連在一起擷取（允許 OCR 在符號前後或「分之」之間插入空白／換行），
 // 並一併捕捉緊接其後的 %／％／‰ 百分比記號，讓「五％」「零點五%」與「百分之五」都落在同一 percent 尺度。
 const CHINESE_NUMERAL_TOKEN_PATTERN = new RegExp(
@@ -188,28 +191,28 @@ const CHINESE_NUMERAL_TOKEN_PATTERN = new RegExp(
 // 代表「半」屬於下一個詞組（一次 + 半顆），用負向預查保留給下面的獨立「半＋量詞」規則處理。
 const DOSE_UNIT_HEAD_CHARS = "顆粒錠片包袋匙湯茶滴瓶罐支管盒排格杯碗個"
 // 多字元劑量、重量、體積與時間單位需與單字元單位一起納入負向預查及獨立「半＋單位」規則，
-// 避免「每日一次半毫升」「每日一次半公升」「每十二小時半毫升」「一顆半小時後吃」把頻率/劑量與後續半單位黏成 1.5 倍以上。
+// 避免「每日一次半毫升」「每日一次半公升」「每日一次半膠囊」「一顆半小時後吃」把頻率/劑量與後續半單位黏成 1.5 倍以上。
 const MULTI_CHAR_DOSE_OR_TIME_UNITS =
-  "毫克|公克|毫升|微克|公升|公斤|公分|公尺|毫米|湯匙|茶匙|小匙|大匙|小包|大包|單位|小時|鐘頭|分鐘|禮拜|星期"
-const SINGLE_CHAR_DOSE_OR_TIME_UNITS = `${DOSE_UNIT_HEAD_CHARS}克升量劑天日週周月年`
-const ASCII_DOSE_UNITS =
-  "(?:[mM][lLgG]|[mM][cC][gG]|[cC][cC]|[iI][uU]|[kK][gG]|[cC][mM]|[gGlL])(?![a-zA-Z])"
+  "毫克|公克|毫升|微克|公升|公斤|公分|公尺|毫米|湯匙|茶匙|小匙|大匙|小包|大包|單位|膠囊|小時|鐘頭|分鐘|禮拜|星期"
+const SINGLE_CHAR_DOSE_OR_TIME_UNITS = `${DOSE_UNIT_HEAD_CHARS}克升量劑份丸貼噴下秒天日週周月年`
 const HALF_FOLLOW_UNITS = `(?:${MULTI_CHAR_DOSE_OR_TIME_UNITS}|[${SINGLE_CHAR_DOSE_OR_TIME_UNITS}]|${ASCII_DOSE_UNITS})`
 // 裸中文整數／一般數字必須緊鄰單位、頻率、量詞或數值區間，避免「一般」「一起」「萬一」「千萬」
-// 「百憂解」「萬芳醫院」「零食」等非數詞語污染 rawNumbers、放行 2×–4× 錯誤劑量。
+// 「萬分小心」「十分嚴重」「百分比」「一時頭暈」「百憂解」「萬芳醫院」「零食」等非數詞語污染 rawNumbers、放行 2×–4× 錯誤劑量。
+// 刻意排除裸「分」（保留「分鐘」與分數「分之」與鐘點「八點零五分」）、裸「時」（保留「小時」）與裸「度」（避免「一度發燒」誤放行 1），並補入「餐」（「三餐飯後」）。
 const CHINESE_NUMERIC_CONTEXT_AFTER_PATTERN = new RegExp(
-  `^[ \\t]*(?:${MULTI_CHAR_DOSE_OR_TIME_UNITS}|[${SINGLE_CHAR_DOSE_OR_TIME_UNITS}次份回遍位名種項條行號樓室歲岁度倍點点時分秒滴噴下貼丸]|膠囊|${ASCII_DOSE_UNITS}|[%％‰]|(?:至|到|或|[~～\\-－])[ \\t]*(?:[${CHINESE_NUMERAL_CHARS}]|\\d|半))`
+  `^[ \\t]*(?:${MULTI_CHAR_DOSE_OR_TIME_UNITS}|[${SINGLE_CHAR_DOSE_OR_TIME_UNITS}餐次回遍位名種項條行號樓室歲岁倍點点滴]|${ASCII_DOSE_UNITS}|[%％‰]|(?:至|到|或|[~～\\-－])[ \\t]*(?:[${CHINESE_NUMERAL_CHARS}]|\\d|半))`
 )
 // 照片 OCR 常在數字、量詞與「半」之間插入空白或換行（例如「每次一顆 半」「每次一顆\n半」「每次一 顆半」），
 // 必須原子性地當作完整「1.5」處理，避免漏出整數 1 放行劑量錯誤。
 // 注意「點／点」刻意不列入此處量詞：「早上八點半一顆」「一點半」是時刻（8:30、1:30）而不是 8.5／1.5 劑量，
 // 也不額外抽出 30 分以免放行「每次 30 顆」這種倍數級誤譯。
+// 開頭加負向後顧 (?<![中文數字]) 防止長串連續中文數字在後方沒有「半」時觸發 O(N^2) 回溯（Polynomial ReDoS）。
 const CHINESE_UNIT_PLUS_HALF_PATTERN = new RegExp(
-  `([${CHINESE_NUMERAL_CHARS}]+)\\s*(?:個\\s*半|(?:${MULTI_CHAR_DOSE_OR_TIME_UNITS}|[${DOSE_UNIT_HEAD_CHARS}量劑升天日週周月年歲岁度克次倍])\\s*半(?!\\s*${HALF_FOLLOW_UNITS}))`,
+  `(?<![${CHINESE_NUMERAL_CHARS}])([${CHINESE_NUMERAL_CHARS}]+)\\s*(?:個\\s*半|(?:${MULTI_CHAR_DOSE_OR_TIME_UNITS}|[${DOSE_UNIT_HEAD_CHARS}量劑份丸貼噴下秒升天日週周月年歲岁克次倍])\\s*半(?!\\s*${HALF_FOLLOW_UNITS}))`,
   "g"
 )
 const CHINESE_DIRECT_HALF_PATTERN = new RegExp(
-  `([${CHINESE_NUMERAL_CHARS}]+)\\s*半(?!\\s*${HALF_FOLLOW_UNITS})`,
+  `(?<![${CHINESE_NUMERAL_CHARS}])([${CHINESE_NUMERAL_CHARS}]+)\\s*半(?!\\s*${HALF_FOLLOW_UNITS})`,
   "g"
 )
 // 照片 OCR 常在「半」和後面的單位之間留下空白或換行（如「每日一次半\n毫升」「每日一次半 mg」），
@@ -362,15 +365,17 @@ const tryExtractClockTimeKeys = (token: string, before: string, after: string): 
   // 後方緊接連續量測單位（如「一點五毫克」「一點二五 mg」）時必為小數劑量，絕不可拆成鐘點＋整數（否則 1.25 會放行 25）。
   if (CONTINUOUS_DOSE_UNIT_AFTER_PATTERN.test(after)) return null
 
-  const hasMinuteSuffix = /^[ \t]*分(?![ \t]*之)/.test(after)
-  // 沒有「分」字時，兩位以上的逐位小數尾段（如「一點二五」）不屬於中文口語鐘點寫法，交回小數解析器處理。
-  if (!hasMinuteSuffix && tailRaw.length > 1) return null
+  // 排除「分鐘」（時長），避免「睡前一點五分鐘」被誤拆成鐘點 1 與 5 分鐘。
+  const hasMinuteSuffix = /^[ \t]*分(?![ \t]*(?:之|鐘))/.test(after)
+  // 沒有「分」字時，兩位以上尾段（如「一點二五」）與「一點五／兩點五」（中文口語 8:05 會說八點零五而非八點五）
+  // 應交回小數解析器處理，避免「早上一點五單位／顆／湯匙／ug」被誤拆成鐘點並放行 3.3× 過量劑量「5」。
+  if (!hasMinuteSuffix && (tailRaw.length > 1 || tailRaw === "五")) return null
 
   const isClockTime =
     TIME_OF_DAY_PREFIX_PATTERN.test(before) ||
     /[兩两]/.test(tailRaw) ||
     hasMinuteSuffix ||
-    (DISCRETE_DOSE_CLASSIFIER_AFTER_PATTERN.test(after) && tailRaw !== "五" && tailRaw.length === 1)
+    (DISCRETE_DOSE_CLASSIFIER_AFTER_PATTERN.test(after) && tailRaw.length === 1)
   if (!isClockTime) return null
 
   const keys = [makeNumberKey("number", hourVal)]
@@ -422,11 +427,18 @@ const extractChineseNumeralKeys = (text: string): string[] => {
     return " "
   })
 
-  // 4. 省略前導零的中文小數（如「每次點五毫克」→ 0.5），正規式已要求後方緊接劑量／量測／百分比單位，
-  // 避免「睡前點二十滴」「重點一」「每次點一至兩滴」被誤當成小數。
+  // 4. 省略前導零的中文小數（如「每次點五毫克」→ 0.5）；
+  // 先檢查前方是否緊接數字或「分之／又」（允許 OCR 插入空白或換行），避免「一 點五毫克」「零 點五毫克」「三 點 二五毫克」被拆開。
   remaining = remaining.replace(
     CHINESE_LEADING_DECIMAL_PATTERN,
     (full, fracRaw: string, offset: number, source: string) => {
+      if (
+        new RegExp(`(?:[${CHINESE_NUMERAL_CHARS}\\d０-９]|分\\s*之|又)\\s*$`).test(
+          source.slice(0, offset)
+        )
+      ) {
+        return full
+      }
       const fracChars = [...fracRaw]
       if (!fracChars.every((ch) => CHINESE_DECIMAL_DIGIT_SET.has(ch))) {
         return full
@@ -460,9 +472,28 @@ const extractChineseNumeralKeys = (text: string): string[] => {
       keys.push(...clockKeys)
       continue
     }
+    const compactToken = token.replace(/\s+/g, "")
+    // 排除常見非數詞慣用語（「萬一」「有一點」「這一點」「晚一點」「多喝一點」「休息一下」「搖一下」），
+    // 避免「萬一量血壓」放行 11000 或「這一點二位」放行 1.2。
+    if (compactToken === "萬一" || compactToken === "万一") continue
+    if (
+      !(compactToken !== "一" && CONTINUOUS_DOSE_UNIT_AFTER_PATTERN.test(after)) &&
+      ((compactToken === "一" && /^[ \t]*[點点]/.test(after)) ||
+        compactToken.startsWith("一點") ||
+        compactToken.startsWith("一点"))
+    ) {
+      if (/(?:有|這|那|(?<!每)[晚早]|稍|再|多|少|快|慢|喝|吃)[ \t]*$/.test(before)) continue
+    }
+    if (
+      compactToken === "一" &&
+      /^[ \t]*下/.test(after) &&
+      /(?:休息|搖|等|看|問|量|擦|揉|拍|拉|停|動|試|想|確認|注意|檢查|稍微|輕輕)[ \t]*$/.test(before)
+    ) {
+      continue
+    }
     // 裸中文數字（不含 分之／又／%／％／‰／點）必須有單位／頻率／量詞／區間脈絡，
-    // 防止「一般」「一起」「萬一」「千萬」「百憂解」「萬芳醫院」「零食」等一般詞彙污染 rawNumbers。
-    const isInherentNumericExpression = /[分又%％‰]/.test(token) && /分\s*之|又|[%％‰]/.test(token)
+    // 防止「一般」「一起」「千萬」「萬分小心」「十分嚴重」「百分比」「百憂解」「萬芳醫院」「零食」等一般詞彙污染 rawNumbers。
+    const isInherentNumericExpression = /分\s*之|又|[%％‰]/.test(token)
     const isDecimalExpression = /[點点]/.test(token)
     if (
       !isInherentNumericExpression &&
@@ -490,12 +521,16 @@ const MISMATCH_CONFIRM_NOTE =
   "Angka pada ringkasan bahasa Mandarin tidak konsisten dengan teks asli; " +
   "teks asli digunakan sebagai acuan, harap konfirmasi ulang."
 
-// 避免異常輸出塞滿數百個數字 token 時把警告文字撐爆 LINE 5,000 字上限、進而截斷後方的確認警語。
+// 避免異常輸出塞滿數百個數字 token 或超長單一 token 時把警告文字撐爆 LINE 5,000 字上限、進而截斷後方的確認警語。
 const MAX_WARNING_TOKENS = 8
+const MAX_WARNING_TOKEN_LENGTH = 32
+
+const truncateWarningToken = (token: string): string =>
+  token.length > MAX_WARNING_TOKEN_LENGTH ? `${token.slice(0, MAX_WARNING_TOKEN_LENGTH)}…` : token
 
 // 印尼文翻譯的數字對不上原文時，放在譯文最前面的警告；列出具體是哪些數字，看護才知道要核對哪裡。
 const buildTranslationWarning = (tokens: string[]): string => {
-  const shown = tokens.slice(0, MAX_WARNING_TOKENS)
+  const shown = tokens.slice(0, MAX_WARNING_TOKENS).map(truncateWarningToken)
   const idList =
     tokens.length > MAX_WARNING_TOKENS
       ? `${shown.join(", ")} (+${tokens.length - MAX_WARNING_TOKENS} lainnya)`

@@ -841,7 +841,12 @@ export const appendUrgentWarningIfNeeded = (
   if (replyText.includes(URGENT_WARNING)) return replyText
 
   const contactLine = emergencyContact ? `\n若情況緊急請撥打：${emergencyContact}` : ""
-  const suffix = `\n\n${URGENT_WARNING}${contactLine}`
+  const rawSuffix = `\n\n${URGENT_WARNING}${contactLine}`
+  // 若 EMERGENCY_CONTACT 設定異常過長，優先保護緊急警語主體並維持總長不超過 LINE 5,000 字上限。
+  const suffix =
+    rawSuffix.length > LINE_MAX_MESSAGE_LENGTH
+      ? rawSuffix.slice(0, LINE_MAX_MESSAGE_LENGTH).replace(/[\uD800-\uDBFF]$/, "")
+      : rawSuffix
   // 確保緊急警語附加後仍不超過 LINE 5,000 字上限，寧可裁切前方譯文也不讓尾端警語被截斷或整則拒送。
   const maxBodyLength = Math.max(0, LINE_MAX_MESSAGE_LENGTH - suffix.length)
   const body =
