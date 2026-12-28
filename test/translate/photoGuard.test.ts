@@ -314,6 +314,35 @@ describe("photoGuard（Issue #72）", () => {
     )
     expect(eatHalfLeak.failureType).toBe("number_mismatch")
     expect(eatHalfLeak.mismatchedSections).toEqual(["summary", "translation"])
+
+    const ocrWhitespaceHalfLeaks = [
+      "每次一顆 半",
+      "每次一顆\n半",
+      "每次一 顆半",
+      "每次一 顆 半",
+      "等待一 個 半小時"
+    ]
+    for (const raw of ocrWhitespaceHalfLeaks) {
+      const leak = applyPhotoGuard(buildText(raw, "1 tablet", "每次 1 顆", "無"), FALLBACK)
+      expect(leak.failureType, raw).toBe("number_mismatch")
+      expect(leak.mismatchedSections, raw).toEqual(["summary", "translation"])
+
+      const valid = applyPhotoGuard(buildText(raw, "1.5 tablet", "每次 1.5 顆", "無"), FALLBACK)
+      expect(valid.failureType, raw).toBeUndefined()
+    }
+
+    const separatedHalfUnit = applyPhotoGuard(
+      buildText("每日一次 半 mg", "1.5 mg", "每日 1.5 mg", "無"),
+      FALLBACK
+    )
+    expect(separatedHalfUnit.failureType).toBe("number_mismatch")
+    expect(separatedHalfUnit.mismatchedSections).toEqual(["summary", "translation"])
+
+    const validSeparatedHalfUnit = applyPhotoGuard(
+      buildText("每日一次 半 mg", "1 kali sehari, 0.5 mg", "每日 1 次 0.5 mg", "無"),
+      FALLBACK
+    )
+    expect(validSeparatedHalfUnit.failureType).toBeUndefined()
   })
 
   it("頻率或劑量後緊接半＋重量／體積／時間單位，以及中文小數接半單位，不得誤合出 1.5 或 5.5 等倍數劑量", () => {
