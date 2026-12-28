@@ -50,7 +50,6 @@ NUXT_APP_BASE_URL=/care-translate/ npm run generate
 
 - `.github/workflows/deploy-eval-viewer.yml` 會在 `main` 分支更新 `apps/eval-viewer/**`、`scripts/benchmarkRules.ts`、`src/translate/safetyGuard.ts` 或 `scripts/fixtures/**`（以及支援 `workflow_dispatch` 手動觸發）時，自動執行 `npm ci`、`npm test`、`npm run typecheck`、透過 `actions/configure-pages` 動態取得 `NUXT_APP_BASE_URL` 後執行 `npm run generate`，並以官方 `actions/upload-pages-artifact` / `actions/deploy-pages` 部署至 GitHub Pages。
 - 首次部署前需於 repository **Settings → Pages → Build and deployment → Source** 選取 **GitHub Actions**（詳見根目錄 [README.md](../../README.md)）。
-
 ## 匯入真實跑分報告
 
 預設畫面顯示由 `runHardChecks()` 即時運算的「內建示範對照快照」。若已於根目錄帶 API Key 執行：

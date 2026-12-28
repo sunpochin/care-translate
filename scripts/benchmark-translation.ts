@@ -14,6 +14,7 @@ import path from "node:path"
 import { callGemini } from "../src/gemini/client"
 import { callOpenAI } from "../src/openai/client"
 import { geminiProvider } from "../src/translate/providers/gemini"
+import { googleTranslateProvider } from "../src/translate/providers/googleTranslate"
 import { openaiProvider } from "../src/translate/providers/openai"
 import type { TranslationProvider, TranslationProviderId } from "../src/translate/provider"
 import type { Env } from "../src/config/env"
@@ -29,13 +30,22 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const FIXTURE_PATH = path.join(__dirname, "fixtures", "benchmark", "care-translation-v0.json")
 const OUT_DIR = path.join(__dirname, "out")
 
-const PROVIDERS: Record<TranslationProviderId, TranslationProvider> = {
+export const BENCHMARK_PROVIDERS: Record<TranslationProviderId, TranslationProvider> = {
   gemini: geminiProvider,
-  openai: openaiProvider
+  openai: openaiProvider,
+  google_translate: googleTranslateProvider
 }
 
+type JudgeModelId = "gemini" | "openai"
+
+export const isSupportedJudgeModel = (value: string): value is JudgeModelId =>
+  value === "gemini" || value === "openai"
+
+const isBenchmarkProviderId = (id: string): id is TranslationProviderId =>
+  Object.prototype.hasOwnProperty.call(BENCHMARK_PROVIDERS, id)
+
 // ---- CLI 參數 ----
-// 用法：npm run benchmark:translation -- --providers=openai,gemini --judge --judge-model=gemini
+// 用法：npm run benchmark:translation -- --providers=openai,gemini,google_translate --judge --judge-model=gemini
 
 const argv = process.argv.slice(2)
 
@@ -47,14 +57,13 @@ const getFlagValue = (name: string): string | undefined => {
 const hasFlag = (name: string): boolean =>
   argv.includes(`--${name}`) || argv.some((a) => a.startsWith(`--${name}=`))
 
-const requestedProviderIds = (getFlagValue("providers") ?? "openai,gemini")
+const requestedProviderIds = (getFlagValue("providers") ?? "openai,gemini,google_translate")
   .split(",")
   .map((s) => s.trim())
-  .filter(Boolean) as TranslationProviderId[]
+  .filter(Boolean)
 
 const judgeEnabled = hasFlag("judge")
-const judgeModelId = (getFlagValue("judge") ?? getFlagValue("judge-model") ?? "gemini") as
-  "gemini" | "openai"
+const rawJudgeModelId = getFlagValue("judge") ?? getFlagValue("judge-model") ?? "gemini"
 
 // ---- 從環境變數組一份最小 Env；只填 adapter 真的會讀的欄位，其餘欄位這支腳本用不到。 ----
 const buildEnv = (): Env => ({
@@ -64,7 +73,8 @@ const buildEnv = (): Env => ({
   GEMINI_MODEL: process.env.GEMINI_MODEL,
   GEMINI_TEXT_MODEL: process.env.GEMINI_TEXT_MODEL,
   OPENAI_API_KEY: process.env.OPENAI_API_KEY,
-  OPENAI_TEXT_MODEL: process.env.OPENAI_TEXT_MODEL
+  OPENAI_TEXT_MODEL: process.env.OPENAI_TEXT_MODEL,
+  GOOGLE_TRANSLATE_API_KEY: process.env.GOOGLE_TRANSLATE_API_KEY
 })
 
 // ---- 評審（可選，--judge 才會用到） ----
@@ -202,7 +212,11 @@ export const parseJudgeJson = (raw: string): JudgeResult | null => {
   return candidate as JudgeResult
 }
 
-const callJudgeModel = (prompt: string, env: Env): Promise<string | null> => {
+const callJudgeModel = (
+  prompt: string,
+  env: Env,
+  judgeModelId: JudgeModelId
+): Promise<string | null> => {
   if (judgeModelId === "openai") {
     if (!env.OPENAI_API_KEY) return Promise.resolve(null)
     return callOpenAI(prompt, env.OPENAI_API_KEY, env.OPENAI_TEXT_MODEL, {
@@ -219,11 +233,12 @@ const runJudge = async (
   item: BenchmarkItem,
   candidate: string,
   machineResult: HardCheckResult,
-  env: Env
+  env: Env,
+  judgeModelId: JudgeModelId
 ): Promise<JudgeResult | null> => {
   const prompt = buildJudgePrompt(item, candidate, machineResult)
   for (let attempt = 0; attempt < 2; attempt++) {
-    const raw = await callJudgeModel(prompt, env)
+    const raw = await callJudgeModel(prompt, env, judgeModelId)
     if (!raw) continue
     const parsed = parseJudgeJson(raw)
     if (parsed) return parsed
@@ -232,7 +247,7 @@ const runJudge = async (
 }
 
 // ---- 單題結果 ----
-interface ItemResult {
+export interface ItemResult {
   id: string
   mode: BenchmarkItem["mode"]
   failureModes: string[]
@@ -247,7 +262,8 @@ interface ItemResult {
 const runItem = async (
   provider: TranslationProvider,
   item: BenchmarkItem,
-  env: Env
+  env: Env,
+  judgeModelId: JudgeModelId
 ): Promise<ItemResult> => {
   const start = performance.now()
   const output = await provider.translateText?.(
@@ -276,7 +292,7 @@ const runItem = async (
   let judge: JudgeResult | null = null
   let judgeError = false
   if (judgeEnabled) {
-    judge = await runJudge(item, output, hardCheck, env)
+    judge = await runJudge(item, output, hardCheck, env, judgeModelId)
     judgeError = judge === null
   }
 
@@ -331,7 +347,7 @@ const addToBucket = (buckets: Map<string, RateBucket>, key: string, passed: bool
 type ScoreAxis = "tone" | "naturalness" | "cultural"
 type ScoreDistribution = Record<ScoreAxis, Record<0 | 1 | 2, number>>
 
-interface ProviderSummary {
+export interface ProviderSummary {
   providerId: TranslationProviderId
   itemCount: number
   hardPassCount: number
@@ -351,7 +367,7 @@ const isStylePass = (result: ItemResult): boolean =>
   result.hardCheck.missingStyle.length === 0 &&
   result.hardCheck.hitStyleForbidden.length === 0
 
-const summarizeProvider = (
+export const summarizeProvider = (
   providerId: TranslationProviderId,
   results: ItemResult[]
 ): ProviderSummary => {
@@ -411,6 +427,11 @@ const summarizeProvider = (
 
 const printSummary = (summary: ProviderSummary): void => {
   console.log(`\n=== ${summary.providerId} ===`)
+  if (!BENCHMARK_PROVIDERS[summary.providerId].capabilities.caregiverTone) {
+    console.log(
+      "註：capabilities.caregiverTone 為 false（純機器翻譯基準對照，尚未套用照護語氣，不會進正式流量）。"
+    )
+  }
   console.log(
     `硬性 PASS（全部）：${summary.hardPassCount} / ${summary.itemCount}（${(summary.hardPassRate * 100).toFixed(1)}%）`
   )
@@ -458,47 +479,141 @@ const printSummary = (summary: ProviderSummary): void => {
   }
 }
 
+// 產出跨 provider 的精簡基準對照表，方便一眼比較硬性 PASS 率、延遲 ms 與結果不一致的題目。
+// 僅在有多家 provider 同時執行時印出；單一 provider 仍維持原本摘要格式。
+export const buildComparisonLines = (
+  summaries: ProviderSummary[],
+  reportsByProvider: Record<string, ItemResult[]>
+): string[] => {
+  if (summaries.length < 2) return []
+
+  const lines: string[] = [
+    "",
+    "=== 基準對照總覽（先看硬性 PASS，再看延遲） ===",
+    "provider | caregiverTone | 硬性 PASS | 風格通過 | p50 | p95"
+  ]
+
+  for (const summary of summaries) {
+    const toneFlag = BENCHMARK_PROVIDERS[summary.providerId].capabilities.caregiverTone
+      ? "true"
+      : "false"
+    lines.push(
+      `${summary.providerId} | ${toneFlag} | ` +
+        `${summary.hardPassCount}/${summary.itemCount} (${(summary.hardPassRate * 100).toFixed(1)}%) | ` +
+        `${summary.styleBucket.pass}/${summary.styleBucket.total} (${(passRate(summary.styleBucket) * 100).toFixed(1)}%) | ` +
+        `${summary.p50LatencyMs.toFixed(0)}ms | ${summary.p95LatencyMs.toFixed(0)}ms`
+    )
+  }
+
+  // 列出硬性 PASS/FAIL 不一致的題目，並附上各家譯文（題庫皆為虛構句子），協助人工判斷差異是否來自語氣或用詞。
+  const providerIds = summaries.map((s) => s.providerId)
+  const itemMaps = new Map<TranslationProviderId, Map<string, ItemResult>>()
+  const allItemIds = new Set<string>()
+  for (const providerId of providerIds) {
+    const map = new Map<string, ItemResult>()
+    for (const item of reportsByProvider[providerId] ?? []) {
+      map.set(item.id, item)
+      allItemIds.add(item.id)
+    }
+    itemMaps.set(providerId, map)
+  }
+
+  const divergentLines: string[] = []
+  for (const itemId of [...allItemIds].sort()) {
+    const statuses = providerIds.map((id) => itemMaps.get(id)?.get(itemId)?.hardPass ?? false)
+    const allSame = statuses.every((status) => status === statuses[0])
+    if (allSame) continue
+
+    divergentLines.push(`  ${itemId}:`)
+    for (const providerId of providerIds) {
+      const result = itemMaps.get(providerId)?.get(itemId)
+      const label = result?.hardPass ? "PASS" : "FAIL"
+      const latency = result ? `${result.latencyMs.toFixed(0)}ms` : "n/a"
+      const output = result?.output ? result.output.replace(/\s+/g, " ") : "（無輸出）"
+      divergentLines.push(`    - ${providerId} [${label}, ${latency}]: ${output}`)
+    }
+  }
+
+  if (divergentLines.length === 0) {
+    lines.push("硬性 PASS/FAIL 差異題目：無（所有 provider 在每題的判定一致）。")
+  } else {
+    lines.push("硬性 PASS/FAIL 差異題目（題庫皆為虛構資料，僅供人工比較）：")
+    lines.push(...divergentLines)
+  }
+
+  return lines
+}
+
+// 篩出實際有金鑰、可執行的 provider，未知 id 報錯但不中斷其他 provider；缺 key 時明確提示並略過。
+export const selectRunnableProviderIds = (
+  requested: string[],
+  env: Env,
+  logInfo: (message: string) => void = console.log,
+  logError: (message: string) => void = console.error
+): TranslationProviderId[] => {
+  const runnable: TranslationProviderId[] = []
+  for (const id of requested) {
+    if (!isBenchmarkProviderId(id)) {
+      logError(`未知的 provider：${id}（可用：${Object.keys(BENCHMARK_PROVIDERS).join("、")}）`)
+      continue
+    }
+    if (!BENCHMARK_PROVIDERS[id].isConfigured(env)) {
+      logInfo(`⏭️  跳過 ${id}：缺少對應的 API key，未設定就不會送出請求。`)
+      continue
+    }
+    runnable.push(id)
+  }
+  return runnable
+}
+
 const main = async (): Promise<void> => {
   const env = buildEnv()
   const fixture = JSON.parse(await readFile(FIXTURE_PATH, "utf-8")) as BenchmarkFixture
 
-  const runnableProviderIds = requestedProviderIds.filter((id) => {
-    const provider = PROVIDERS[id]
-    if (!provider) {
-      console.error(`未知的 provider：${id}（可用：${Object.keys(PROVIDERS).join("、")}）`)
-      return false
-    }
-    if (!provider.isConfigured(env)) {
-      console.log(`⏭️  跳過 ${id}：缺少對應的 API key，未設定就不會送出請求。`)
-      return false
-    }
-    return true
-  })
+  if (judgeEnabled && !isSupportedJudgeModel(rawJudgeModelId)) {
+    console.error(
+      `--judge-model 只支援 gemini 或 openai，不支援 ${rawJudgeModelId}（純翻譯 API 無法擔任評審）。`
+    )
+    process.exitCode = 1
+    return
+  }
+  const judgeModelId: JudgeModelId = isSupportedJudgeModel(rawJudgeModelId)
+    ? rawJudgeModelId
+    : "gemini"
+
+  const runnableProviderIds = selectRunnableProviderIds(requestedProviderIds, env)
 
   if (runnableProviderIds.length === 0) {
     console.error(
       "沒有任何 provider 有可用的 key，無法執行任何跑分。\n" +
-        "用法：GEMINI_API_KEY=xxx OPENAI_API_KEY=xxx npm run benchmark:translation"
+        "用法：GEMINI_API_KEY=xxx OPENAI_API_KEY=xxx GOOGLE_TRANSLATE_API_KEY=xxx npm run benchmark:translation"
     )
     process.exitCode = 1
     return
   }
 
-  if (judgeEnabled && !PROVIDERS[judgeModelId]?.isConfigured(env)) {
+  if (judgeEnabled && !BENCHMARK_PROVIDERS[judgeModelId].isConfigured(env)) {
     console.error(`--judge 需要 ${judgeModelId} 的 API key，但目前未設定。`)
     process.exitCode = 1
     return
   }
 
   const reportsByProvider: Record<string, ItemResult[]> = {}
+  const summaries: ProviderSummary[] = []
   for (const providerId of runnableProviderIds) {
-    const provider = PROVIDERS[providerId]
+    const provider = BENCHMARK_PROVIDERS[providerId]
     const results: ItemResult[] = []
     for (const item of fixture.items) {
-      results.push(await runItem(provider, item, env))
+      results.push(await runItem(provider, item, env, judgeModelId))
     }
     reportsByProvider[providerId] = results
-    printSummary(summarizeProvider(providerId, results))
+    const summary = summarizeProvider(providerId, results)
+    summaries.push(summary)
+    printSummary(summary)
+  }
+
+  for (const line of buildComparisonLines(summaries, reportsByProvider)) {
+    console.log(line)
   }
 
   await mkdir(OUT_DIR, { recursive: true })
