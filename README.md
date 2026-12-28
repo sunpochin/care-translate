@@ -16,6 +16,26 @@
 
 想知道這個專案處理過什麼真實的生產環境事故（例如訊息「已讀不回」的根因排查），可以看 [POSTMORTEM.md](POSTMORTEM.md)——裡面也用白話文解釋了 webhook、race condition、fail-closed 這些名詞。
 
+## 線上互動評測與安全詞面板（Live Demo）
+
+本專案提供一個免 API Key、公開唯讀的 Nuxt 3 靜態基準儀表板（[`apps/eval-viewer/`](apps/eval-viewer/README.md)），直接在瀏覽器執行與線上 Worker 同源的 `runHardChecks()` 與 `detectDangerSignals()`：
+
+- **GitHub Pages 網址**：`https://sunpochin.github.io/care-translate/`
+- **四個主要檢視**：
+  - `/`：三層嚴格分離的翻譯評測模型對照（Tier 1 硬性 PASS 率／Tier 2 獨立風格／Tier 3 語氣分布）
+  - `/benchmark`：54 題雙語照護翻譯題庫檢視與篩選
+  - `/safety`：16 類、245 題確定性危險訊號與防誤報抑制語料檢驗
+  - `/playground`：0ms 純前端同構規則沙盒（無外部網路傳輸）
+- **隱私與資料邊界**：預設顯示明確標註的內建示範快照（全為虛構照護語料）；若匯入本機跑分 JSON，所有解析僅在瀏覽器記憶體完成，不會上傳至任何伺服器。
+
+### 首次啟用 GitHub Pages（一次性設定）
+
+部署流程由 [`.github/workflows/deploy-eval-viewer.yml`](.github/workflows/deploy-eval-viewer.yml) 自動執行，維護者或 Fork 使用者只需在 GitHub repo 啟用一次：
+
+1. 前往 repository 的 **Settings → Pages**。
+2. 在 **Build and deployment → Source** 選擇 **GitHub Actions**。
+3. 之後只要 `main` 分支異動 `apps/eval-viewer/**`、`scripts/benchmarkRules.ts`、`src/translate/safetyGuard.ts` 或 `scripts/fixtures/**`（或該 workflow 本身），就會自動測試、預渲染並發布；也可到 **Actions → Deploy Eval Viewer (GitHub Pages) → Run workflow** 手動觸發部署。
+
 ## 開發
 
 需要 Node 22 以上（wrangler 4 與測試用的 miniflare 都要求）。

@@ -664,3 +664,15 @@ To improve usability for employers and Indonesian caregivers, system commands us
 - **將整個 repository 根目錄掛為單一 `@care-root` 別名**：Nuxt 會將別名指向的整個目錄納入 `.nuxt/tsconfig.json` 的 `include`，導致 `vue-tsc` 把 `src/db/*` 與 `test/*` 的 Cloudflare `D1Database`／`KVNamespace` 全域型別捲入前端 DOM 檢查並報錯，也破壞前端不應碰觸後端資料庫層的邊界。
 - **在公開面板內直接串接 OpenAI／Gemini API 做即時翻譯沙盒**：公開前端暴露金鑰或代理端點會帶來濫用扣費與資安風險；決定性硬性規則（`runHardChecks`）與危險訊號守門（`detectDangerSignals`）本來就是純本地同步運算，在瀏覽器端 0ms 執行更能凸顯本專案「安全守門不依賴 LLM」的架構特質。
 - **合併硬性通過率與語氣分為單一加權總分（Leaderboard Score）**：違反 Benchmark 規格第 3 節——照護情境中一句意思相反但語氣滿分的譯文是安全事故，不是部分得分。
+
+### GitHub Pages 自動部署
+
+公開線上 Demo 由 `.github/workflows/deploy-eval-viewer.yml` 部署至 GitHub Pages，與 Cloudflare Worker 正式站部署流程完全解耦：
+
+- **路徑精準觸發**：僅在 `main` 更新 `apps/eval-viewer/**`、`scripts/benchmarkRules.ts`、`src/translate/safetyGuard.ts`、`scripts/fixtures/**` 或 workflow 本身時觸發（並支援 `workflow_dispatch` 手動觸發），確保同構規則或語料異動時公開 Demo 自動同步，且不與純後端修改搶佔部署佇列。
+- **動態 `NUXT_APP_BASE_URL`**：透過 `actions/configure-pages@v5` 取得 `base_path`，並正規化成單一前導與結尾斜線後注入 `NUXT_APP_BASE_URL` 執行 `npm run generate`；不論是專案子路徑（`/care-translate/`）、`<owner>.github.io` 根網域或自訂網域（`/`），`_nuxt/` 靜態資源、`_payload.json` 與四個預渲染路由（`/`、`/benchmark`、`/safety`、`/playground`）都能正確解析。
+- **驗證先於 Pages 查詢與最小權限**：`build` 僅持 `contents: read` 與 `pages: read`，並先完成 `npm test` 與 `npm run typecheck` 才呼叫 `configure-pages`，確保程式錯誤不會被「尚未啟用 Pages」遮蔽；`deploy` 獨立持有 `pages: write` 與 `id-token: write`，並以 `concurrency.cancel-in-progress: false` 序列化發布，避免部署中途被取消。
+- **一次性人工啟用**：維護者需在 repo **Settings → Pages → Build and deployment → Source** 選擇 **GitHub Actions**，未啟用前 `actions/configure-pages` 會明確報錯而不靜默跳過。
+- **Rejected Alternatives**：
+  - 在 `nuxt.config.ts` 硬編 `app.baseURL: "/care-translate/"`：會破壞 Fork repo、自訂網域與本地 `nuxt preview` 的根路徑行為。
+  - 改用推送 `gh-pages` 分支的舊式部署：需要額外 `contents: write` 權限、會污染 Git 歷史，且預設會經過 Jekyll 過濾 `_nuxt/` 目錄與 `_payload.json`；官方 `actions/upload-pages-artifact@v3` + `actions/deploy-pages@v4` 可直接發布 `.output/public` 靜態成品。
