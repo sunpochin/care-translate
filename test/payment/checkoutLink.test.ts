@@ -89,12 +89,39 @@ describe("checkoutLink HMAC signing & verification", () => {
     expect(await verifyCheckoutLink(signed, TEST_SECRET, farInPast)).toBe("invalid")
   })
 
-  it("reads trimmed CHECKOUT_LINK_SECRET and PUBLIC_APP_ORIGIN safely", () => {
+  it("reads trimmed CHECKOUT_LINK_SECRET (>= 32 bytes) and validated HTTPS PUBLIC_APP_ORIGIN safely", () => {
     expect(getCheckoutLinkSecret({ CHECKOUT_LINK_SECRET: "   " } as Env)).toBeNull()
-    expect(getCheckoutLinkSecret({ CHECKOUT_LINK_SECRET: " my-sec " } as Env)).toBe("my-sec")
+    expect(getCheckoutLinkSecret({ CHECKOUT_LINK_SECRET: "my-short-secret" } as Env)).toBeNull()
+    const validSecret = "a".repeat(32)
+    expect(getCheckoutLinkSecret({ CHECKOUT_LINK_SECRET: ` ${validSecret} ` } as Env)).toBe(
+      validSecret
+    )
     expect(getPublicAppOrigin({ PUBLIC_APP_ORIGIN: "https://bot.example.com///" } as Env)).toBe(
       "https://bot.example.com"
     )
+    expect(getPublicAppOrigin({ PUBLIC_APP_ORIGIN: "http://bot.example.com" } as Env)).toBeNull()
+    expect(
+      getPublicAppOrigin({ PUBLIC_APP_ORIGIN: "https://bot.example.com/subpath" } as Env)
+    ).toBeNull()
+    expect(
+      getPublicAppOrigin({ PUBLIC_APP_ORIGIN: "https://user:pass@bot.example.com" } as Env)
+    ).toBeNull()
     expect(getPublicAppOrigin({ PUBLIC_APP_ORIGIN: "  " } as Env)).toBeNull()
+  })
+
+  it("rejects oversized or non-canonical signatures and non-finite nowMs", async () => {
+    const nowMs = 1_780_000_000_000
+    const signed = await signCheckoutLink(TENANT_A, TEST_SECRET, nowMs)
+    expect(await verifyCheckoutLink({ ...signed, sig: "A".repeat(100) }, TEST_SECRET, nowMs)).toBe(
+      "invalid"
+    )
+    // 修改第 43 字元的最後 2 個未使用 bit，確認非規範編碼會被拒絕
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    const lastIdx = alphabet.indexOf(signed.sig[42]!)
+    const nonCanonical = signed.sig.slice(0, 42) + alphabet[lastIdx ^ 1]!
+    expect(await verifyCheckoutLink({ ...signed, sig: nonCanonical }, TEST_SECRET, nowMs)).toBe(
+      "invalid"
+    )
+    expect(await verifyCheckoutLink(signed, TEST_SECRET, Number.NaN)).toBe("invalid")
   })
 })

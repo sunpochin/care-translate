@@ -167,7 +167,7 @@ const INVALID_TENANT_PAGE = renderMessagePage(
   "無法辨識您的 LINE 帳號，請從 LINE 內的加值連結重新開啟。",
   "Akun LINE tidak dikenali, silakan buka kembali tautan isi ulang dari LINE."
 )
-// 加值連結簽章不對（缺欄位、被窠改）時的頁面。不區分「缺少」與「被改過」：對使用者都是同一個解法（回 LINE 重拿），
+// 加值連結簽章不對（缺欄位、被竄改）時的頁面。不區分「缺少」與「被改過」：對使用者都是同一個解法（回 LINE 重拿），
 // 對試探的人也不該透露是哪一個欄位不對。
 const INVALID_LINK_PAGE = renderMessagePage(
   "加值連結無法使用 / Tautan Isi Ulang Tidak Valid",
@@ -460,9 +460,15 @@ paymentRoute.post("/payment/checkout", async (c) => {
     return c.html(renderCapReachedPage(usage, now), 409)
   }
 
-  // 優先用部署設定明確給的對外網域，避免請求標頭被改寫時把藍新 NotifyURL／ReturnURL 導向非預期主機；
-  // 只有在未設定（本機或單元測試）時才退回 c.req.url 的 origin。
-  const origin = getPublicAppOrigin(c.env) ?? new URL(c.req.url).origin
+  // 部署設定缺少或誤設 PUBLIC_APP_ORIGIN 時 fail-closed（僅允許本機測試 loopback 退回請求 origin），
+  // 避免代理或 Host 標頭被竄改時把藍新 NotifyURL／ReturnURL 導向非預期主機。
+  const requestUrl = new URL(c.req.url)
+  const isLocalLoopback = requestUrl.hostname === "localhost" || requestUrl.hostname === "127.0.0.1"
+  const origin = getPublicAppOrigin(c.env) ?? (isLocalLoopback ? requestUrl.origin : null)
+  if (!origin) {
+    safeLog({ type: "payment_public_origin_missing" })
+    return c.html(UNAVAILABLE_PAGE, 503)
+  }
   const trade = await createNewebPayTrade(
     {
       orderId,

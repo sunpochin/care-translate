@@ -34,18 +34,22 @@ const toBase64Url = (bytes: ArrayBuffer): string =>
     .replace(/=+$/, "")
 
 // 解不開就回 null，而不是丟例外：竄改過的 sig 是預期中的輸入，應該走「無效連結」頁，不是 500。
+// HMAC-SHA256 摘要固定 32 bytes，無 padding 的 base64url 長度必為 43 字元；先檢查長度可避免超長輸入耗費 CPU。
 const fromBase64Url = (value: string): Uint8Array | null => {
-  if (!/^[A-Za-z0-9_-]+$/.test(value)) return null
+  if (value.length !== 43 || !/^[A-Za-z0-9_-]+$/.test(value)) return null
   try {
-    const padded = value
-      .replace(/-/g, "+")
-      .replace(/_/g, "/")
-      .padEnd(Math.ceil(value.length / 4) * 4, "=")
-    return Uint8Array.from(atob(padded), (ch) => ch.charCodeAt(0))
+    const padded = value.replace(/-/g, "+").replace(/_/g, "/") + "="
+    const bytes = Uint8Array.from(atob(padded), (ch) => ch.charCodeAt(0))
+    // 確保第 43 個字元的最後 2 個未使用 bit 為 0（規範編碼），避免同一個簽章有 4 種等價字串表示。
+    return bytes.length === 32 && toBase64Url(bytes.buffer) === value ? bytes : null
   } catch {
     return null
   }
 }
+
+// 至少 32 bytes（對應 docs/payment/newebpay-prepaid.md 建議的 openssl rand -base64 32），
+// 防止誤設 "dev"/"1234" 等短密鑰而被單一外流連結離線暴力破解。
+export const MIN_CHECKOUT_LINK_SECRET_BYTES = 32
 
 const importKey = (secret: string): Promise<CryptoKey> =>
   crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [
@@ -57,19 +61,29 @@ const importKey = (secret: string): Promise<CryptoKey> =>
 const signedMessage = (tenantId: string, exp: string): Uint8Array =>
   encoder.encode(`${SIGNATURE_CONTEXT}\n${tenantId}\n${exp}`)
 
-// 密鑰沒設定（或只有空白）一律視為未設定：寧可整個加值入口暫停，也不要用空字串當 HMAC 密鑰，
-// 那等於任何人都能自己算出合法簽章。
+// 密鑰沒設定、只有空白或長度不足 32 bytes 一律視為未設定：寧可整個加值入口暫停，
+// 也不要用空字串或弱短密鑰當 HMAC 密鑰，否則任何人都能離線猜出合法簽章。
 export const getCheckoutLinkSecret = (env: Env): string | null => {
   const secret = env.CHECKOUT_LINK_SECRET?.trim()
-  return secret ? secret : null
+  return secret && encoder.encode(secret).byteLength >= MIN_CHECKOUT_LINK_SECRET_BYTES
+    ? secret
+    : null
 }
 
-// 對外連結（LINE 卡片、藍新 NotifyURL／ReturnURL）優先用部署設定明確給的網域。
-// 回傳 null 讓呼叫端自己決定退回值：webhook 沒有「目前網址」可用，付款路由則退回請求本身的 origin。
-// 去掉結尾斜線，避免組出 `https://host//payment/...`。
+// 對外連結（LINE 卡片、藍新 NotifyURL／ReturnURL）必須是合法且無路徑／查詢／帳密的 https origin。
+// 回傳 null 讓呼叫端 fail-closed（避免誤填 http://、placeholder 或帶路徑網址時產生錯誤回調 URL）。
 export const getPublicAppOrigin = (env: Env): string | null => {
-  const origin = env.PUBLIC_APP_ORIGIN?.trim().replace(/\/+$/, "")
-  return origin ? origin : null
+  // 先去掉結尾斜線，避免 "https://host///" 因 pathname === "///" 被誤判失敗；子路徑仍會被 pathname !== "/" 擋下。
+  const raw = env.PUBLIC_APP_ORIGIN?.trim().replace(/\/+$/, "")
+  if (!raw) return null
+  try {
+    const url = new URL(raw)
+    if (url.protocol !== "https:") return null
+    if (url.username || url.password || url.search || url.hash || url.pathname !== "/") return null
+    return url.origin
+  } catch {
+    return null
+  }
 }
 
 export const signCheckoutLink = async (
@@ -120,6 +134,7 @@ export const verifyCheckoutLink = async (
   if (!ok) return "invalid"
 
   // 簽章驗過才看時間：未經驗證的 exp 不值得信任，先驗章可確保「已過期」只會回給真的由 bot 簽出的連結。
+  if (!Number.isFinite(nowMs)) return "invalid"
   const nowSec = Math.floor(nowMs / 1000)
   const expSec = Number(exp)
   if (expSec < nowSec) return "expired"

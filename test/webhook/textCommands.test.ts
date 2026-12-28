@@ -136,7 +136,7 @@ describe("POST /webhook 系統指令", () => {
           ...TEST_ENV,
           DB: mockDb,
           PAYMENTS_ENABLED: "true",
-          CHECKOUT_LINK_SECRET: "test-checkout-sec"
+          CHECKOUT_LINK_SECRET: "test-checkout-link-secret-32-bytes!!"
         },
         ctx
       )
@@ -163,7 +163,7 @@ describe("POST /webhook 系統指令", () => {
             exp: parsed.searchParams.get("exp"),
             sig: parsed.searchParams.get("sig")
           },
-          "test-checkout-sec"
+          "test-checkout-link-secret-32-bytes!!"
         )
       ).toBe("valid")
     })
@@ -208,7 +208,7 @@ describe("POST /webhook 系統指令", () => {
             ...TEST_ENV,
             DB: mockDb,
             PAYMENTS_ENABLED: "true",
-            CHECKOUT_LINK_SECRET: "test-checkout-sec"
+            CHECKOUT_LINK_SECRET: "test-checkout-link-secret-32-bytes!!"
           },
           ctx
         )
@@ -269,7 +269,7 @@ describe("POST /webhook 系統指令", () => {
           ...TEST_ENV,
           DB: mockDb,
           PAYMENTS_ENABLED: "true",
-          CHECKOUT_LINK_SECRET: "test-checkout-sec",
+          CHECKOUT_LINK_SECRET: "test-checkout-link-secret-32-bytes!!",
           PUBLIC_APP_ORIGIN: "https://indo-tw-translate-bot-staging.example.workers.dev"
         },
         ctx

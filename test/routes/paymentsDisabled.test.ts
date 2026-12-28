@@ -37,7 +37,7 @@ beforeAll(async () => {
   enabledEnv = {
     ...disabledEnv,
     PAYMENTS_ENABLED: "true",
-    CHECKOUT_LINK_SECRET: "test-checkout-link-secret"
+    CHECKOUT_LINK_SECRET: "test-checkout-link-secret-32-bytes!!"
   }
 }, 30_000)
 
