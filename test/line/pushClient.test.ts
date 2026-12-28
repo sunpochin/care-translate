@@ -1,8 +1,13 @@
+// 檔案用途：驗證 LINE Push API client 的請求格式、回應狀態判斷與逾時中斷保護。
+// 所在層：test/line，保護 src/line/pushClient.ts 的 HTTP 傳輸契約。
+// 主要關聯：對應 src/ops/alert.ts、src/auth/quota.ts 與 src/routes/payment.ts 的推播呼叫。
+
 import { describe, it, expect, vi, afterEach } from "vitest"
-import { pushMessage } from "../../src/line/pushClient"
+import { LINE_PUSH_TIMEOUT_MS, pushMessage } from "../../src/line/pushClient"
 
 describe("pushMessage", () => {
   afterEach(() => {
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   })
 
@@ -41,5 +46,24 @@ describe("pushMessage", () => {
     const result = await pushMessage("U-alert-user", "halo", "test-access-token")
 
     expect(result).toBe(false)
+  })
+
+  it("aborts hung push requests after LINE_PUSH_TIMEOUT_MS and returns false", async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(new DOMException("The operation was aborted.", "AbortError"))
+          })
+        })
+      })
+    )
+
+    const pending = pushMessage("U-alert-user", "halo", "test-access-token")
+    await vi.advanceTimersByTimeAsync(LINE_PUSH_TIMEOUT_MS)
+
+    await expect(pending).resolves.toBe(false)
   })
 })

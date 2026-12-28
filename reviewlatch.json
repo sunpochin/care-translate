@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "baseBranches": [
+    "main",
+    "staging"
+  ],
+  "releaseBranches": [
+    "main"
+  ],
+  "requiredChecks": [
+    {
+      "name": "test",
+      "appId": 15368
+    }
+  ],
+  "review": {
+    "kind": "coderabbit",
+    "logins": [
+      "coderabbitai[bot]"
+    ],
+    "minimum": 1
+  },
+  "mergeMethod": "squash"
+}
