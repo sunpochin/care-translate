@@ -538,6 +538,19 @@ describe("photoGuard（Issue #72）", () => {
     )
     expect(arabicPercentMismatch.failureType).toBe("number_mismatch")
     expect(arabicPercentMismatch.mismatchedSections).toEqual(["summary", "translation"])
+
+    const chineseNumeralPercentUnitLeak = applyPhotoGuard(
+      buildText("使用五％葡萄糖溶液", "Gunakan 5 mg", "使用 5 毫克", "無"),
+      FALLBACK
+    )
+    expect(chineseNumeralPercentUnitLeak.failureType).toBe("number_mismatch")
+    expect(chineseNumeralPercentUnitLeak.mismatchedSections).toEqual(["summary", "translation"])
+
+    const validChineseNumeralPercent = applyPhotoGuard(
+      buildText("使用五％葡萄糖溶液", "Gunakan larutan glukosa 5%", "使用 5% 葡萄糖溶液", "無"),
+      FALLBACK
+    )
+    expect(validChineseNumeralPercent.failureType).toBeUndefined()
   })
 
   it("省略前導零的中文小數（如點五毫克）應解析為 0.5 並阻擋 5mg 十倍誤差，同時不誤傷點眼藥水與幾點鐘", () => {
@@ -607,10 +620,26 @@ describe("photoGuard（Issue #72）", () => {
       buildText("八點一顆", "Jam 8 minum 1 tablet", "8 點 1 顆", "無"),
       buildText("晚上九點兩顆", "Jam 9 malam minum 2 tablet", "晚上 9 點 2 顆", "無"),
       buildText("每次一點五顆", "1.5 tablet sekali minum", "每次 1.5 顆", "無"),
+      buildText("每次三點五顆", "3.5 tablet sekali minum", "每次 3.5 顆", "無"),
+      buildText("每日一點五毫克", "1.5 mg sehari", "每日 1.5 毫克", "無"),
       buildText("每次八點五毫克", "8.5 mg sekali minum", "每次 8.5 毫克", "無")
     ]
     for (const valid of validClockTimes) {
       expect(applyPhotoGuard(valid, FALLBACK).failureType, valid).toBeUndefined()
     }
+
+    const decimalDoseNotClockLeak = applyPhotoGuard(
+      buildText("每次三點五顆", "5 tablet sekali minum", "每次 5 顆", "無"),
+      FALLBACK
+    )
+    expect(decimalDoseNotClockLeak.failureType).toBe("number_mismatch")
+    expect(decimalDoseNotClockLeak.mismatchedSections).toEqual(["summary", "translation"])
+
+    const dailyDecimalNotClockLeak = applyPhotoGuard(
+      buildText("每日一點五毫克", "5 mg sehari", "每日 5 毫克", "無"),
+      FALLBACK
+    )
+    expect(dailyDecimalNotClockLeak.failureType).toBe("number_mismatch")
+    expect(dailyDecimalNotClockLeak.mismatchedSections).toEqual(["summary", "translation"])
   })
 })

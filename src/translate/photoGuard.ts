@@ -161,18 +161,19 @@ const CHINESE_SECTION_UNITS: Record<string, number> = {
 const CHINESE_DECIMAL_DIGIT_CHARS = "零〇一二三四五六七八九"
 const CHINESE_DECIMAL_DIGIT_SET = new Set([...CHINESE_DECIMAL_DIGIT_CHARS])
 const CHINESE_NUMERAL_CHARS = "零〇一二兩两三四五六七八九十百千萬万億亿"
-// 省略整數前導零的中文小數（如「每次點五毫克」「點二五顆」）；必須先抓完整個中文字串再檢查是否全為小數數位，
+// 省略整數前導零的中文小數（如「每次點五毫克」「點二五顆」「點五％」）；必須先抓完整個中文字串再檢查是否全為小數數位，
 // 避免「睡前點二十滴」只切出「點二」而漏出 0.2，同時避開前面已有數字的「8點一顆」與動詞用法（「睡前點一滴」）。
 const CHINESE_LEADING_DECIMAL_PATTERN = new RegExp(
-  `(?<![${CHINESE_NUMERAL_CHARS}\\d０-９])[點点]\\s*([${CHINESE_NUMERAL_CHARS}]+)(?![${CHINESE_NUMERAL_CHARS}])(?![ \\t]*(?:滴|次|下|天|回|遍))`,
+  `(?<![${CHINESE_NUMERAL_CHARS}\\d０-９])[點点]\\s*([${CHINESE_NUMERAL_CHARS}]+)(?![${CHINESE_NUMERAL_CHARS}])(?![ \\t]*(?:滴|次|下|天|回|遍))(?:[ \\t]*([%％‰]))?`,
   "g"
 )
+// 只收明確的「一天中的某時段」前綴；「每日」「每天」是頻次而非時刻，不可把「每日一點五毫克」拆成 1 與 5。
 const TIME_OF_DAY_PREFIX_PATTERN =
-  /(?:早上|早晨|上午|中午|下午|傍晚|晚上|夜間|睡前|清晨|半夜|凌晨|每日|每天|每早|每晚)[ \t]*$/
+  /(?:早上|早晨|上午|中午|下午|傍晚|晚上|夜間|睡前|清晨|半夜|凌晨|每早|每晚)[ \t]*$/
 // 把「點／点」「分之」「又」以及「萬／億」連在一起擷取（允許 OCR 在符號前後或「分之」之間插入空白／換行），
-// 避免「零點 五」「四分之 一」「一又 二分之一」被拆成 0、5、4、1 等子數字放行倍數劑量錯誤。
+// 並一併捕捉緊接其後的 %／％／‰ 百分比記號，讓「五％」「零點五%」與「百分之五」都落在同一 percent 尺度。
 const CHINESE_NUMERAL_TOKEN_PATTERN = new RegExp(
-  `[${CHINESE_NUMERAL_CHARS}]+(?:\\s*(?:[點点]|分\\s*之|又)\\s*[${CHINESE_NUMERAL_CHARS}]+)*`,
+  `[${CHINESE_NUMERAL_CHARS}]+(?:\\s*(?:[點点]|分\\s*之|又)\\s*[${CHINESE_NUMERAL_CHARS}]+)*(?:[ \\t]*[%％‰])?`,
   "g"
 )
 // 「一顆半」「兩湯匙半」「一個半小時」裡的整數部分被後面的「半」加上了 0.5，必須先整段抽出並遮掉原字，
@@ -300,8 +301,19 @@ const parseChineseFraction = (raw: string): ParsedGuardToken | null => {
 }
 
 const parseChineseNumeralToken = (raw: string): ParsedGuardToken | null => {
-  // 先壓掉 OCR 在複合中文數字（「零點 五」「四分之 一」「一又 二分之 一」）裡插入的空白與換行。
-  const compact = raw.replace(/\s+/g, "")
+  // 先檢查尾隨的 %／％／‰ 記號（如「五％」「零點五%」），再壓掉 OCR 在複合中文數字裡插入的空白與換行。
+  const trimmed = raw.trim()
+  if (trimmed.endsWith("‰")) {
+    const inner = parseChineseNumeralToken(trimmed.slice(0, -1))
+    if (inner === null || inner.kind !== "number") return null
+    return { kind: "percent", value: Number((inner.value / 10).toPrecision(12)) }
+  }
+  if (trimmed.endsWith("%") || trimmed.endsWith("％")) {
+    const inner = parseChineseNumeralToken(trimmed.slice(0, -1))
+    if (inner === null || inner.kind !== "number") return null
+    return { kind: "percent", value: inner.value }
+  }
+  const compact = trimmed.replace(/\s+/g, "")
   if (compact.includes("又")) {
     // 帶分數（如「一又二分之一」→ 1.5）：整數部分不能再含小數點或分數，不合法組合一律排除不拆出子元件。
     const mixedParts = compact.split("又")
@@ -323,6 +335,7 @@ const DISCRETE_DOSE_CLASSIFIER_AFTER_PATTERN = new RegExp(`^[ \\t]*[${DOSE_UNIT_
 // 區分中文時間點＋劑量／分鐘（如「早上八點一顆」「八點一顆」「晚上九點兩顆」「八點零五分」）與小數（如「一點五顆」「八點五毫克」）：
 // 時間點必須拆成獨立的「小時」與「劑量／分鐘」，不可合併成 8.1 或 9.2 放行錯誤劑量。
 const tryExtractClockTimeKeys = (token: string, before: string, after: string): string[] | null => {
+  if (/[%％‰]$/.test(token)) return null
   const compact = token.replace(/\s+/g, "")
   if (compact.includes("分之") || compact.includes("又")) return null
   const parts = compact.split(/[點点]/)
@@ -335,8 +348,7 @@ const tryExtractClockTimeKeys = (token: string, before: string, after: string): 
     TIME_OF_DAY_PREFIX_PATTERN.test(before) ||
     /[兩两]/.test(tailRaw) ||
     /^[ \t]*分(?![ \t]*之)/.test(after) ||
-    (DISCRETE_DOSE_CLASSIFIER_AFTER_PATTERN.test(after) &&
-      (hourVal >= 3 || (tailRaw !== "五" && tailRaw.length === 1)))
+    (DISCRETE_DOSE_CLASSIFIER_AFTER_PATTERN.test(after) && tailRaw !== "五" && tailRaw.length === 1)
   if (!isClockTime) return null
 
   const keys = [makeNumberKey("number", hourVal)]
@@ -390,18 +402,27 @@ const extractChineseNumeralKeys = (text: string): string[] => {
 
   // 4. 省略前導零的中文小數（如「每次點五毫克」→ 0.5），須確認完整數字不含「十／百／千」單位後才遮掉，
   // 避免把「睡前點二十滴」切成「點二」＋「十」。
-  remaining = remaining.replace(CHINESE_LEADING_DECIMAL_PATTERN, (full, fracRaw: string) => {
-    const fracChars = [...fracRaw]
-    if (!fracChars.every((ch) => CHINESE_DECIMAL_DIGIT_SET.has(ch))) {
-      return full
+  remaining = remaining.replace(
+    CHINESE_LEADING_DECIMAL_PATTERN,
+    (full, fracRaw: string, percentSuffix?: string) => {
+      const fracChars = [...fracRaw]
+      if (!fracChars.every((ch) => CHINESE_DECIMAL_DIGIT_SET.has(ch))) {
+        return full
+      }
+      const fracDigits = fracChars.map((ch) => CHINESE_DIGITS[ch]).join("")
+      const value = Number(`0.${fracDigits}`)
+      if (!Number.isNaN(value)) {
+        if (percentSuffix === "‰") {
+          keys.push(makeNumberKey("percent", Number((value / 10).toPrecision(12))))
+        } else if (percentSuffix === "%" || percentSuffix === "％") {
+          keys.push(makeNumberKey("percent", value))
+        } else {
+          keys.push(makeNumberKey("number", value))
+        }
+      }
+      return " "
     }
-    const fracDigits = fracChars.map((ch) => CHINESE_DIGITS[ch]).join("")
-    const value = Number(`0.${fracDigits}`)
-    if (!Number.isNaN(value)) {
-      keys.push(makeNumberKey("number", value))
-    }
-    return " "
-  })
+  )
 
   // 5. 其餘整數、小數、分數、百分比、帶分數與時間點（如「早上八點一顆」拆成 8 與 1）。
   for (const match of remaining.matchAll(CHINESE_NUMERAL_TOKEN_PATTERN)) {
