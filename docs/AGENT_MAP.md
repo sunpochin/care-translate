@@ -24,7 +24,7 @@
 | 語音轉錄＋翻譯流程 | `src/webhook/audioHandler.ts`、`src/translate/audioReply.ts` | `test/webhook/audioHandler.test.ts`、`test/translate/audioReply.test.ts` |
 | 照片 OCR／辨識流程 | `src/webhook/photoHandler.ts` | `test/webhook/photoHandler.test.ts` |
 | `/用量` `/加值` `/訂閱` `/說明` 等指令 | `src/webhook/textCommands.ts`、`src/line/flexMessage.ts` | `test/webhook/textCommands.test.ts`、`test/line/flexMessage.test.ts` |
-| 新增／調整翻譯 provider（Gemini、OpenAI…） | `src/translate/provider.ts`（契約）、`src/translate/providers/*.ts`（adapter）、`src/translate/providerRouter.ts`（選路＋fallback） | `test/translate/provider*.test.ts`、`test/translate/providers/*.test.ts` |
+| 新增／調整翻譯 provider（Gemini、OpenAI…）與熔斷策略 | `src/translate/provider.ts`（契約＋失敗分類）、`src/translate/providers/*.ts`（adapter）、`src/translate/circuitBreaker.ts`（in-isolate 熔斷器）、`src/translate/providerRouter.ts`（選路＋fallback＋熔斷跳過） | `test/translate/provider*.test.ts`、`test/translate/circuitBreaker.test.ts`、`test/translate/providers/*.test.ts` |
 | Gemini／OpenAI 實際 API 呼叫、prompt | `src/gemini/client.ts`、`src/gemini/prompt.ts`、`src/openai/client.ts` | `test/gemini/*.test.ts`、`test/openai/client.test.ts` |
 | 常用短句本地翻譯（免費、不叫模型） | `src/translate/commonPhrases.ts` | `test/translate/commonPhrases.test.ts` |
 | 語言偵測、輸出格式化 | `src/translate/languageDetect.ts`、`src/translate/formatter.ts` | 對應同名 `test/translate/*.test.ts` |

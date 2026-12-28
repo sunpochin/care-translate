@@ -1,3 +1,7 @@
+// 檔案用途：驗證 Gemini client 的請求格式、重試、截斷拒絕、usage log 隱私與失敗分類回報。
+// 所在層：test/gemini，對應 src/gemini/client.ts；使用 mock fetch 離線驗證外部服務邊界。
+// 主要關聯：src/translate/providers/gemini.ts 與熔斷器依賴這裡的 null 回傳語意與 onFailure 分類。
+
 import { describe, it, expect, vi, afterEach } from "vitest"
 import { callGemini } from "../../src/gemini/client"
 
@@ -265,5 +269,62 @@ describe("callGemini", () => {
 
     const requestBody = JSON.parse(fetchSpy.mock.calls[0]![1].body as string)
     expect(requestBody.contents[0].parts).toEqual([{ text: "prompt" }])
+  })
+
+  it("reports failure kinds via onFailure without changing the null return contract", async () => {
+    const onFailure = vi.fn()
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 429 }))
+    await expect(
+      callGemini("prompt", "fake-key", undefined, undefined, { onFailure })
+    ).resolves.toBeNull()
+    expect(onFailure).toHaveBeenLastCalledWith("rate_limit")
+    // 單次呼叫內重試用盡後只回報一次，避免一次呼叫就把門檻為 3 的熔斷器打穿。
+    expect(onFailure).toHaveBeenCalledTimes(1)
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 503 }))
+    await expect(
+      callGemini("prompt", "fake-key", undefined, undefined, { onFailure })
+    ).resolves.toBeNull()
+    expect(onFailure).toHaveBeenLastCalledWith("service_unavailable")
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 400 }))
+    await expect(
+      callGemini("prompt", "fake-key", undefined, undefined, { onFailure })
+    ).resolves.toBeNull()
+    expect(onFailure).toHaveBeenLastCalledWith("api_error")
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          candidates: [{ content: { parts: [{ text: "half" }] }, finishReason: "MAX_TOKENS" }]
+        })
+      })
+    )
+    await expect(
+      callGemini("prompt", "fake-key", undefined, undefined, { onFailure })
+    ).resolves.toBeNull()
+    expect(onFailure).toHaveBeenLastCalledWith("truncated")
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) }))
+    await expect(
+      callGemini("prompt", "fake-key", undefined, undefined, { onFailure })
+    ).resolves.toBeNull()
+    expect(onFailure).toHaveBeenLastCalledWith("empty")
+
+    const abortError = new Error("The operation was aborted")
+    abortError.name = "AbortError"
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(abortError))
+    await expect(
+      callGemini("prompt", "fake-key", undefined, undefined, { onFailure })
+    ).resolves.toBeNull()
+    expect(onFailure).toHaveBeenLastCalledWith("timeout")
+
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("network down")))
+    await expect(
+      callGemini("prompt", "fake-key", undefined, undefined, { onFailure })
+    ).resolves.toBeNull()
+    expect(onFailure).toHaveBeenLastCalledWith("fetch_error")
   })
 })

@@ -139,11 +139,15 @@ describe("geminiProvider", () => {
     expect(urls[1]).toContain("/models/gemini-fallback-model:generateContent")
   })
 
-  it("底層失敗時回 null 而不是 throw，讓 router 能 fallback、metering 能不扣量", async () => {
+  it("底層失敗時回 null 而不是 throw，並透過 onFailure 轉傳失敗類別", async () => {
+    const onFailure = vi.fn()
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 500 }))
 
     await expect(
-      geminiProvider.translateText!({ mode: "zh", text: "好", logLabel: "text" }, ENV)
+      geminiProvider.translateText!({ mode: "zh", text: "好", logLabel: "text" }, ENV, {
+        onFailure
+      })
     ).resolves.toBeNull()
+    expect(onFailure).toHaveBeenCalledWith("api_error")
   })
 })

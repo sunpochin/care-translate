@@ -1,5 +1,10 @@
+// 檔案用途：封裝 Gemini generateContent HTTP 呼叫、逾時重試與輸出 token 上限檢查。
+// 所在層：src/gemini，負責與 Google Gemini API 通訊的外部服務轉接層。
+// 主要關聯：由 src/translate/providers/gemini.ts 與驗證腳本呼叫；失敗分類供熔斷器判斷，log 遵守 src/privacy/logGuard.ts。
+
 import type { GeminiGenerateContentResponse } from "./types"
 import { safeLog } from "../privacy/logGuard"
+import { classifyHttpFailureStatus, type ProviderFailureKind } from "../translate/provider"
 
 // 照護訊息常有家用品名與委婉語氣，Lite 曾把「安裝」誤譯成「放進去」，所以預設保守用 Flash。
 const DEFAULT_MODEL = "gemini-2.5-flash"
@@ -17,6 +22,7 @@ export interface GeminiInlineDataPart {
 export interface GeminiCallOptions {
   maxOutputTokens?: number
   logLabel?: string
+  onFailure?: (kind: ProviderFailureKind) => void
 }
 
 const requestGemini = (
@@ -75,6 +81,8 @@ export const callGemini = async (
 
     if (!response.ok) {
       safeLog({ type: "gemini_api_error", status: response.status })
+      // 只在重試用盡後通報一次，讓 router 熔斷器以「邏輯呼叫」而不是單次重試為單位累計失敗。
+      options.onFailure?.(classifyHttpFailureStatus(response.status))
       return null
     }
 
@@ -87,6 +95,7 @@ export const callGemini = async (
     // 若照樣回傳，使用者會收到斷句的翻譯而完全看不出來，寧可當失敗讓上層 fallback 到下一個 provider。
     if (candidate?.finishReason === "MAX_TOKENS") {
       safeLog({ type: "gemini_truncated_response", detail: options.logLabel })
+      options.onFailure?.("truncated")
       return null
     }
 
@@ -111,12 +120,14 @@ export const callGemini = async (
 
     if (!text) {
       safeLog({ type: "gemini_empty_response", detail: data.candidates?.[0]?.finishReason })
+      options.onFailure?.("empty")
     }
 
     return text ?? null
   } catch (error) {
     const isAbort = error instanceof Error && error.name === "AbortError"
     safeLog({ type: isAbort ? "gemini_timeout" : "gemini_fetch_error" })
+    options.onFailure?.(isAbort ? "timeout" : "fetch_error")
     return null
   } finally {
     clearTimeout(timeout)
