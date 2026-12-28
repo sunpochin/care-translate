@@ -159,13 +159,16 @@ const CHINESE_SECTION_UNITS: Record<string, number> = {
   亿: 100_000_000
 }
 const CHINESE_DECIMAL_DIGIT_CHARS = "零〇一二三四五六七八九"
+const CHINESE_DECIMAL_DIGIT_SET = new Set([...CHINESE_DECIMAL_DIGIT_CHARS])
 const CHINESE_NUMERAL_CHARS = "零〇一二兩两三四五六七八九十百千萬万億亿"
-// 省略整數前導零的中文小數（如「每次點五毫克」「點二五顆」）；必須避開前面已有數字的「8點一顆」
-// 以及後面接著「滴／次／下／天／回／遍」的動詞用法（「睡前點一滴」「每日點三次」）。
+// 省略整數前導零的中文小數（如「每次點五毫克」「點二五顆」）；必須先抓完整個中文字串再檢查是否全為小數數位，
+// 避免「睡前點二十滴」只切出「點二」而漏出 0.2，同時避開前面已有數字的「8點一顆」與動詞用法（「睡前點一滴」）。
 const CHINESE_LEADING_DECIMAL_PATTERN = new RegExp(
-  `(?<![${CHINESE_NUMERAL_CHARS}\\d０-９])[點点]\\s*([${CHINESE_DECIMAL_DIGIT_CHARS}]+)(?![ \\t]*(?:滴|次|下|天|回|遍))`,
+  `(?<![${CHINESE_NUMERAL_CHARS}\\d０-９])[點点]\\s*([${CHINESE_NUMERAL_CHARS}]+)(?![${CHINESE_NUMERAL_CHARS}])(?![ \\t]*(?:滴|次|下|天|回|遍))`,
   "g"
 )
+const TIME_OF_DAY_PREFIX_PATTERN =
+  /(?:早上|早晨|上午|中午|下午|傍晚|晚上|夜間|睡前|清晨|半夜|凌晨|每日|每天|每早|每晚)[ \t]*$/
 // 把「點／点」「分之」「又」以及「萬／億」連在一起擷取（允許 OCR 在符號前後或「分之」之間插入空白／換行），
 // 避免「零點 五」「四分之 一」「一又 二分之一」被拆成 0、5、4、1 等子數字放行倍數劑量錯誤。
 const CHINESE_NUMERAL_TOKEN_PATTERN = new RegExp(
@@ -315,6 +318,35 @@ const parseChineseNumeralToken = (raw: string): ParsedGuardToken | null => {
   return parsed === null ? null : { kind: "number", value: parsed }
 }
 
+const DISCRETE_DOSE_CLASSIFIER_AFTER_PATTERN = new RegExp(`^[ \\t]*[${DOSE_UNIT_HEAD_CHARS}次]`)
+
+// 區分中文時間點＋劑量／分鐘（如「早上八點一顆」「八點一顆」「晚上九點兩顆」「八點零五分」）與小數（如「一點五顆」「八點五毫克」）：
+// 時間點必須拆成獨立的「小時」與「劑量／分鐘」，不可合併成 8.1 或 9.2 放行錯誤劑量。
+const tryExtractClockTimeKeys = (token: string, before: string, after: string): string[] | null => {
+  const compact = token.replace(/\s+/g, "")
+  if (compact.includes("分之") || compact.includes("又")) return null
+  const parts = compact.split(/[點点]/)
+  if (parts.length !== 2) return null
+  const [hourRaw = "", tailRaw = ""] = parts
+  const hourVal = parseChineseNumeral(hourRaw)
+  if (hourVal === null || !Number.isInteger(hourVal) || hourVal < 1 || hourVal > 24) return null
+
+  const isClockTime =
+    TIME_OF_DAY_PREFIX_PATTERN.test(before) ||
+    /[兩两]/.test(tailRaw) ||
+    /^[ \t]*分(?![ \t]*之)/.test(after) ||
+    (DISCRETE_DOSE_CLASSIFIER_AFTER_PATTERN.test(after) &&
+      (hourVal >= 3 || (tailRaw !== "五" && tailRaw.length === 1)))
+  if (!isClockTime) return null
+
+  const keys = [makeNumberKey("number", hourVal)]
+  const tailVal = parseChineseNumeral(tailRaw)
+  if (tailVal !== null && !Number.isNaN(tailVal)) {
+    keys.push(makeNumberKey("number", tailVal))
+  }
+  return keys
+}
+
 const extractChineseNumeralKeys = (text: string): string[] => {
   const keys: string[] = []
   let remaining = text
@@ -356,9 +388,14 @@ const extractChineseNumeralKeys = (text: string): string[] => {
     return " "
   })
 
-  // 4. 省略前導零的中文小數（如「每次點五毫克」→ 0.5），先遮掉以免後續被拆出整數 5。
-  remaining = remaining.replace(CHINESE_LEADING_DECIMAL_PATTERN, (_full, fracRaw: string) => {
-    const fracDigits = [...fracRaw].map((ch) => CHINESE_DIGITS[ch]).join("")
+  // 4. 省略前導零的中文小數（如「每次點五毫克」→ 0.5），須確認完整數字不含「十／百／千」單位後才遮掉，
+  // 避免把「睡前點二十滴」切成「點二」＋「十」。
+  remaining = remaining.replace(CHINESE_LEADING_DECIMAL_PATTERN, (full, fracRaw: string) => {
+    const fracChars = [...fracRaw]
+    if (!fracChars.every((ch) => CHINESE_DECIMAL_DIGIT_SET.has(ch))) {
+      return full
+    }
+    const fracDigits = fracChars.map((ch) => CHINESE_DIGITS[ch]).join("")
     const value = Number(`0.${fracDigits}`)
     if (!Number.isNaN(value)) {
       keys.push(makeNumberKey("number", value))
@@ -366,8 +403,19 @@ const extractChineseNumeralKeys = (text: string): string[] => {
     return " "
   })
 
-  // 5. 其餘整數、小數、分數、百分比與帶分數。
-  for (const token of remaining.match(CHINESE_NUMERAL_TOKEN_PATTERN) ?? []) {
+  // 5. 其餘整數、小數、分數、百分比、帶分數與時間點（如「早上八點一顆」拆成 8 與 1）。
+  for (const match of remaining.matchAll(CHINESE_NUMERAL_TOKEN_PATTERN)) {
+    const token = match[0]
+    const offset = match.index ?? 0
+    const clockKeys = tryExtractClockTimeKeys(
+      token,
+      remaining.slice(0, offset),
+      remaining.slice(offset + token.length)
+    )
+    if (clockKeys !== null) {
+      keys.push(...clockKeys)
+      continue
+    }
     const parsed = parseChineseNumeralToken(token)
     if (parsed !== null && !Number.isNaN(parsed.value)) {
       keys.push(makeNumberKey(parsed.kind, parsed.value))

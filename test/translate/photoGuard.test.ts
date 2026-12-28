@@ -560,10 +560,57 @@ describe("photoGuard（Issue #72）", () => {
     )
     expect(validEyeDropVerb.failureType).toBeUndefined()
 
+    const twentyDropsFalseDecimal = applyPhotoGuard(
+      buildText("睡前點二十滴", "Teteskan 0.2 tetes sebelum tidur", "睡前點 0.2 滴", "無"),
+      FALLBACK
+    )
+    expect(twentyDropsFalseDecimal.failureType).toBe("number_mismatch")
+    expect(twentyDropsFalseDecimal.mismatchedSections).toEqual(["summary", "translation"])
+
+    const validTwentyDrops = applyPhotoGuard(
+      buildText("睡前點二十滴", "Teteskan 20 tetes sebelum tidur", "睡前點 20 滴", "無"),
+      FALLBACK
+    )
+    expect(validTwentyDrops.failureType).toBeUndefined()
+
     const validClockTime = applyPhotoGuard(
       buildText("8點一顆", "Jam 8 minum 1 tablet", "8 點 1 顆", "無"),
       FALLBACK
     )
     expect(validClockTime.failureType).toBeUndefined()
+  })
+
+  it("中文時間點接劑量（如早上八點一顆、晚上九點兩顆）應拆成 8 與 1，不得誤合為 8.1 放行錯誤劑量", () => {
+    const clockDecimalLeak = applyPhotoGuard(
+      buildText("早上八點一顆", "8.1 tablet sekali minum", "每次 8.1 顆", "無"),
+      FALLBACK
+    )
+    expect(clockDecimalLeak.failureType).toBe("number_mismatch")
+    expect(clockDecimalLeak.mismatchedSections).toEqual(["summary", "translation"])
+
+    const bareClockDecimalLeak = applyPhotoGuard(
+      buildText("八點一顆", "8.1 tablet sekali minum", "每次 8.1 顆", "無"),
+      FALLBACK
+    )
+    expect(bareClockDecimalLeak.failureType).toBe("number_mismatch")
+    expect(bareClockDecimalLeak.mismatchedSections).toEqual(["summary", "translation"])
+
+    const eveningClockTwoTablets = applyPhotoGuard(
+      buildText("晚上九點兩顆", "9.2 tablet sekali minum", "每次 9.2 顆", "無"),
+      FALLBACK
+    )
+    expect(eveningClockTwoTablets.failureType).toBe("number_mismatch")
+    expect(eveningClockTwoTablets.mismatchedSections).toEqual(["summary", "translation"])
+
+    const validClockTimes = [
+      buildText("早上八點一顆", "Jam 8 pagi minum 1 tablet", "早上 8 點 1 顆", "無"),
+      buildText("八點一顆", "Jam 8 minum 1 tablet", "8 點 1 顆", "無"),
+      buildText("晚上九點兩顆", "Jam 9 malam minum 2 tablet", "晚上 9 點 2 顆", "無"),
+      buildText("每次一點五顆", "1.5 tablet sekali minum", "每次 1.5 顆", "無"),
+      buildText("每次八點五毫克", "8.5 mg sekali minum", "每次 8.5 毫克", "無")
+    ]
+    for (const valid of validClockTimes) {
+      expect(applyPhotoGuard(valid, FALLBACK).failureType, valid).toBeUndefined()
+    }
   })
 })
