@@ -829,6 +829,9 @@ export const containsDangerSignal = (text: string): boolean => detectDangerSigna
 
 // 對外行為維持不變：只看原文決定要不要附加、不重複附加、緊急聯絡電話有設定才加一行。
 // 判斷依據是原文而不是譯文，所以翻譯失敗（replyText 是固定提示語）時警訊仍會附上。
+// 對齊 src/translate/formatter.ts 的 LINE 文字訊息上限；這裡刻意不 import 該檔，維持本模組零依賴以便外部展示面板共用。
+const LINE_MAX_MESSAGE_LENGTH = 5000
+
 export const appendUrgentWarningIfNeeded = (
   originalText: string,
   replyText: string,
@@ -838,5 +841,12 @@ export const appendUrgentWarningIfNeeded = (
   if (replyText.includes(URGENT_WARNING)) return replyText
 
   const contactLine = emergencyContact ? `\n若情況緊急請撥打：${emergencyContact}` : ""
-  return `${replyText}\n\n${URGENT_WARNING}${contactLine}`
+  const suffix = `\n\n${URGENT_WARNING}${contactLine}`
+  // 確保緊急警語附加後仍不超過 LINE 5,000 字上限，寧可裁切前方譯文也不讓尾端警語被截斷或整則拒送。
+  const maxBodyLength = Math.max(0, LINE_MAX_MESSAGE_LENGTH - suffix.length)
+  const body =
+    replyText.length > maxBodyLength
+      ? replyText.slice(0, maxBodyLength).replace(/[\uD800-\uDBFF]$/, "")
+      : replyText
+  return `${body}${suffix}`
 }

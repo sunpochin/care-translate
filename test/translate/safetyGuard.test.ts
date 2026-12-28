@@ -318,4 +318,12 @@ describe("appendUrgentWarningIfNeeded", () => {
 
     expect(result).not.toContain("0912-345-678")
   })
+
+  it("truncates long reply bodies so urgent warning and contact stay within LINE 5000-char limit", () => {
+    const longReply = "翻譯".repeat(2600)
+    const result = appendUrgentWarningIfNeeded("阿公胸痛", longReply, "0912-345-678")
+
+    expect(result.length).toBeLessThanOrEqual(5000)
+    expect(result.endsWith(`${URGENT_WARNING}\n若情況緊急請撥打：0912-345-678`)).toBe(true)
+  })
 })

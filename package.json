@@ -13,7 +13,11 @@
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\" \"scripts/**/*.ts\"",
     "format:check": "prettier --check \"src/**/*.ts\" \"test/**/*.ts\" \"scripts/**/*.ts\"",
     "verify:audio": "tsx scripts/verify-audio.ts",
-    "benchmark:translation": "tsx scripts/benchmark-translation.ts"
+    "benchmark:translation": "tsx scripts/benchmark-translation.ts",
+    "pr:status": "reviewlatch status --repo sunpochin/care-translate --config reviewlatch.json",
+    "pr:threads": "reviewlatch threads --repo sunpochin/care-translate --config reviewlatch.json",
+    "pr:merge": "reviewlatch merge --repo sunpochin/care-translate --config reviewlatch.json",
+    "agy:review-post": "reviewlatch review-post --repo sunpochin/care-translate"
   },
   "dependencies": {
     "hono": "^4.6.14"

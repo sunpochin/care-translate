@@ -7,10 +7,12 @@ import type { Env } from "../../src/config/env"
 import type { TranslationProvider } from "../../src/translate/provider"
 import {
   createProviderRouter,
+  getTranslationProvider,
   resolveProviderChain,
   supportsTask,
   TRANSLATION_PROVIDERS
 } from "../../src/translate/providerRouter"
+import { googleTranslateProvider } from "../../src/translate/providers/googleTranslate"
 
 const BASE_ENV: Env = {
   LINE_CHANNEL_SECRET: "sec",
@@ -18,6 +20,10 @@ const BASE_ENV: Env = {
   GEMINI_API_KEY: "gemini-key"
 }
 const WITH_OPENAI: Env = { ...BASE_ENV, OPENAI_API_KEY: "openai-key" }
+const WITH_ALL_KEYS: Env = {
+  ...WITH_OPENAI,
+  GOOGLE_TRANSLATE_API_KEY: "google-translate-key"
+}
 
 const AUDIO = { mimeType: "audio/x-m4a", base64Data: "AQID" }
 const PHOTO = { mimeType: "image/jpeg", base64Data: "AQID" }
@@ -62,19 +68,55 @@ describe("provider router", () => {
       expect(resolveProviderChain("photo", WITH_OPENAI).map((p) => p.id)).toEqual(["gemini"])
     })
 
-    it("registry 裡的兩家都宣告能負責最終照護譯文", () => {
-      expect(TRANSLATION_PROVIDERS.map((p) => p.id)).toEqual(["openai", "gemini"])
-      expect(TRANSLATION_PROVIDERS.every((p) => p.capabilities.caregiverTone)).toBe(true)
+    it("registry 收錄三家；只有 openai 與 gemini 可負責最終照護譯文，google_translate 維持 caregiverTone: false 且未定價", () => {
+      expect(TRANSLATION_PROVIDERS.map((p) => p.id)).toEqual([
+        "openai",
+        "gemini",
+        "google_translate"
+      ])
+      expect(getTranslationProvider("openai").capabilities.caregiverTone).toBe(true)
+      expect(getTranslationProvider("gemini").capabilities.caregiverTone).toBe(true)
+      expect(getTranslationProvider("google_translate").capabilities.caregiverTone).toBe(false)
+      expect(getTranslationProvider("google_translate").pricing).toEqual({})
     })
 
-    it("OpenAI 只支援文字任務，Gemini 三種都支援", () => {
-      const [openai, gemini] = TRANSLATION_PROVIDERS
+    it("即使設了 GOOGLE_TRANSLATE_API_KEY，正式流量選路與預估價也不會納入 google_translate", async () => {
+      const fetchSpy = vi.fn().mockResolvedValue({ ok: false, status: 500 })
+      vi.stubGlobal("fetch", fetchSpy)
+
+      expect(resolveProviderChain("text", WITH_ALL_KEYS).map((p) => p.id)).toEqual([
+        "openai",
+        "gemini"
+      ])
+      expect(resolveProviderChain("audio", WITH_ALL_KEYS).map((p) => p.id)).toEqual(["gemini"])
+      expect(resolveProviderChain("photo", WITH_ALL_KEYS).map((p) => p.id)).toEqual(["gemini"])
+
+      const router = createProviderRouter([
+        fakeOpenAI({ translateText: vi.fn(async () => null) }),
+        fakeGemini({ translateText: vi.fn(async () => null) }),
+        googleTranslateProvider
+      ])
+      expect(router.estimateTaskUnits("text", WITH_ALL_KEYS)).toBe(3)
+      await expect(
+        router.runTextTranslation("text", "zh", "阿嬤吃藥了嗎", WITH_ALL_KEYS, {
+          alertOnExhausted: false
+        })
+      ).resolves.toEqual({ ok: false, text: null, providerId: null })
+      expect(fetchSpy).not.toHaveBeenCalled()
+      expect(() => router.priceTask("text", "google_translate")).toThrow(/no price/)
+    })
+
+    it("OpenAI 只支援文字任務，Gemini 三種都支援，google_translate 因未定價而不進可派發任務", () => {
+      const [openai, gemini, googleTranslate] = TRANSLATION_PROVIDERS
       expect(supportsTask(openai!, "text")).toBe(true)
       expect(supportsTask(openai!, "audio")).toBe(false)
       expect(supportsTask(openai!, "photo")).toBe(false)
       expect(supportsTask(gemini!, "text")).toBe(true)
       expect(supportsTask(gemini!, "audio")).toBe(true)
       expect(supportsTask(gemini!, "photo")).toBe(true)
+      expect(supportsTask(googleTranslate!, "text")).toBe(false)
+      expect(supportsTask(googleTranslate!, "audio")).toBe(false)
+      expect(supportsTask(googleTranslate!, "photo")).toBe(false)
     })
   })
 
@@ -332,6 +374,28 @@ describe("provider router", () => {
       expect(outcome).toEqual({ ok: false, text: null, providerId: null })
       const logged = logSpy.mock.calls.map((call) => call[0] as string).join("\n")
       expect(logged).toContain("translation_provider_unavailable")
+    })
+  })
+
+  describe("極短窗對話上下文轉傳", () => {
+    it("有上下文時將 context 傳給 provider，空陣列時省略 context 欄位", async () => {
+      const gemini = fakeGemini()
+      const router = createProviderRouter([fakeOpenAI(), gemini])
+      const context = [{ source: "那罐藍色的", translation: "Botol yang biru." }]
+
+      await router.runTextTranslation("text", "zh", "飯後吃半顆", BASE_ENV, { context })
+      expect(gemini.translateText).toHaveBeenNthCalledWith(
+        1,
+        { mode: "zh", text: "飯後吃半顆", logLabel: "text", context },
+        BASE_ENV
+      )
+
+      await router.runTextTranslation("text", "zh", "飯後吃半顆", BASE_ENV, { context: [] })
+      expect(gemini.translateText).toHaveBeenNthCalledWith(
+        2,
+        { mode: "zh", text: "飯後吃半顆", logLabel: "text" },
+        BASE_ENV
+      )
     })
   })
 })

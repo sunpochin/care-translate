@@ -678,4 +678,102 @@ describe("photoGuard（Issue #72）", () => {
     )
     expect(validHalfHourWithHalfDose.failureType).toBeUndefined()
   })
+
+  it("非數詞中文詞彙（一般、一起、萬一、千萬、百憂解、萬芳醫院、零食）不得污染允許數字集合", () => {
+    const cases: Array<[string, string, string]> = [
+      ["一般狀況服用", "Minum 1 tablet", "服用 1 顆"],
+      ["飯後一起吃", "Minum 1 tablet", "吃 1 顆"],
+      ["萬一發燒就醫", "Minum 1 tablet", "發燒 1 次"],
+      ["千萬不要停藥", "Minum 10000 tablet", "不要超過 10000 顆"],
+      ["百憂解膠囊", "100 mg", "100 毫克"],
+      ["萬芳醫院開立", "10000 mg", "10000 毫克"],
+      ["避免吃零食", "0 mg", "0 毫克"]
+    ]
+    for (const [raw, idText, summary] of cases) {
+      const result = applyPhotoGuard(buildText(raw, idText, summary, "無"), FALLBACK)
+      expect(result.failureType, `${raw} vs ${idText}`).toBe("number_mismatch")
+      expect(result.mismatchedSections, `${raw}`).toEqual(["summary", "translation"])
+    }
+  })
+
+  it("睡前／每早／每晚／夜間／早晨接一點五或一點二五毫克時不得誤拆成鐘點放行 5 或 25 mg", () => {
+    const prefixes = ["睡前", "每早", "每晚", "夜間", "早晨"]
+    for (const prefix of prefixes) {
+      const fiveMgLeak = applyPhotoGuard(
+        buildText(`${prefix}一點五毫克`, "5 mg sekali minum", "每次 5 毫克", "無"),
+        FALLBACK
+      )
+      expect(fiveMgLeak.failureType, `${prefix} 5mg`).toBe("number_mismatch")
+      expect(fiveMgLeak.mismatchedSections).toEqual(["summary", "translation"])
+
+      const validOnePointFive = applyPhotoGuard(
+        buildText(`${prefix}一點五毫克`, "1.5 mg sekali minum", "每次 1.5 毫克", "無"),
+        FALLBACK
+      )
+      expect(validOnePointFive.failureType, `${prefix} 1.5mg`).toBeUndefined()
+
+      const twentyFiveMgLeak = applyPhotoGuard(
+        buildText(`${prefix}一點二五毫克`, "25 mg sekali minum", "每次 25 毫克", "無"),
+        FALLBACK
+      )
+      expect(twentyFiveMgLeak.failureType, `${prefix} 25mg`).toBe("number_mismatch")
+      expect(twentyFiveMgLeak.mismatchedSections).toEqual(["summary", "translation"])
+
+      const validOnePointTwoFive = applyPhotoGuard(
+        buildText(`${prefix}一點二五毫克`, "1.25 mg sekali minum", "每次 1.25 毫克", "無"),
+        FALLBACK
+      )
+      expect(validOnePointTwoFive.failureType, `${prefix} 1.25mg`).toBeUndefined()
+    }
+  })
+
+  it("重點一／重點五與每次點一至兩滴不得誤判成省略前導零小數 0.1／0.5", () => {
+    const keyPointOne = applyPhotoGuard(
+      buildText("重點一：記得喝水", "Minum 0.1 gelas air", "喝 0.1 杯水", "無"),
+      FALLBACK
+    )
+    expect(keyPointOne.failureType).toBe("number_mismatch")
+    expect(keyPointOne.mismatchedSections).toEqual(["summary", "translation"])
+
+    const keyPointFive = applyPhotoGuard(
+      buildText("重點五：飯後吃", "Minum 0.5 tablet", "吃 0.5 顆", "無"),
+      FALLBACK
+    )
+    expect(keyPointFive.failureType).toBe("number_mismatch")
+    expect(keyPointFive.mismatchedSections).toEqual(["summary", "translation"])
+
+    const eyeDropRange = applyPhotoGuard(
+      buildText("每次點一至兩滴", "Teteskan 0.1 tetes", "點 0.1 滴", "無"),
+      FALLBACK
+    )
+    expect(eyeDropRange.failureType).toBe("number_mismatch")
+    expect(eyeDropRange.mismatchedSections).toEqual(["summary", "translation"])
+  })
+
+  it("半＋公升／公分／小匙／大匙／小包／大包／量／劑不得與前一個次數誤併為 1.5", () => {
+    const units = ["公升", "公分", "小匙", "大匙", "小包", "大包", "劑"]
+    for (const unit of units) {
+      const mergedLeak = applyPhotoGuard(
+        buildText(`每日一次半${unit}`, `1.5 ${unit}`, `每日 1.5 ${unit}`, "無"),
+        FALLBACK
+      )
+      expect(mergedLeak.failureType, unit).toBe("number_mismatch")
+      expect(mergedLeak.mismatchedSections, unit).toEqual(["summary", "translation"])
+
+      const validHalf = applyPhotoGuard(
+        buildText(`每日一次半${unit}`, `1 kali sehari 0.5`, `每日 1 次 0.5`, "無"),
+        FALLBACK
+      )
+      expect(validHalf.failureType, `${unit} valid`).toBeUndefined()
+    }
+  })
+
+  it("印尼文譯文大量幻覺數字時警告文字應截斷列出數量並維持精簡", () => {
+    const manyNumbers = Array.from({ length: 25 }, (_, i) => i + 100).join(", ")
+    const result = applyPhotoGuard(buildText("每日一顆", manyNumbers, "每日 1 顆", "無"), FALLBACK)
+    expect(result.failureType).toBe("number_mismatch")
+    expect(result.text).toContain("(+17 lainnya)")
+    expect(result.text).toContain("等（共 25 個）")
+    expect(result.text).not.toContain("124、")
+  })
 })
