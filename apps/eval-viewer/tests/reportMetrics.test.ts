@@ -4,7 +4,11 @@
 
 import { describe, expect, it } from "vitest"
 import type { BenchmarkItemRunResult } from "~/types/eval"
-import { parseAndValidateReportJson, summarizeProviderRun } from "~/utils/reportMetrics"
+import {
+  isItemAllPass,
+  parseAndValidateReportJson,
+  summarizeProviderRun
+} from "~/utils/reportMetrics"
 
 const makeRun = (overrides: Partial<BenchmarkItemRunResult>): BenchmarkItemRunResult => ({
   id: "zh-001",
@@ -163,5 +167,65 @@ describe("parseAndValidateReportJson 匯入驗證", () => {
       expect(parsed.report.isDemoSnapshot).toBe(false)
       expect(parsed.report.results.openai).toHaveLength(1)
     }
+  })
+
+  it("拒絕省略 judge 或 judge 結構不完整的報告，避免統計函式在讀取 scores 時崩潰", () => {
+    const { judge: _omitted, ...missingJudgeItem } = makeRun({ id: "zh-001" })
+    const missingJudge = parseAndValidateReportJson(
+      JSON.stringify({
+        fixtureVersion: "v0",
+        judgeEnabled: true,
+        results: { openai: [missingJudgeItem] }
+      })
+    )
+    expect(missingJudge.ok).toBe(false)
+
+    const incompleteJudge = parseAndValidateReportJson(
+      JSON.stringify({
+        fixtureVersion: "v0",
+        judgeEnabled: true,
+        results: {
+          openai: [
+            {
+              ...makeRun({ id: "zh-001" }),
+              judge: { id: "zh-001", scores: { tone: 2 } }
+            }
+          ]
+        }
+      })
+    )
+    expect(incompleteJudge.ok).toBe(false)
+
+    const invalidScoreValue = parseAndValidateReportJson(
+      JSON.stringify({
+        fixtureVersion: "v0",
+        judgeEnabled: true,
+        results: {
+          openai: [
+            {
+              ...makeRun({ id: "zh-001" }),
+              judge: {
+                ...makeRun({ id: "zh-001" }).judge!,
+                scores: { tone: 3, naturalness: 1, cultural: 1 }
+              }
+            }
+          ]
+        }
+      })
+    )
+    expect(invalidScoreValue.ok).toBe(false)
+  })
+})
+
+describe("isItemAllPass 局部報告篩選", () => {
+  it("未測題目與缺少任一 Provider 結果時不得視為全數 PASS", () => {
+    const pass = makeRun({ id: "zh-001", hardPass: true })
+    const fail = makeRun({ id: "zh-001", hardPass: false })
+
+    expect(isItemAllPass([], { openai: pass })).toBe(false)
+    expect(isItemAllPass(["gemini"], {})).toBe(false)
+    expect(isItemAllPass(["openai", "gemini"], { openai: pass })).toBe(false)
+    expect(isItemAllPass(["openai", "gemini"], { openai: pass, gemini: fail })).toBe(false)
+    expect(isItemAllPass(["openai", "gemini"], { openai: pass, gemini: pass })).toBe(true)
   })
 })

@@ -10,6 +10,7 @@ import { useSeoMeta } from "#imports"
 import { useBenchmarkReport } from "~/composables/useBenchmarkReport"
 import { useEvalDataset } from "~/composables/useEvalDataset"
 import { FAILURE_MODE_CATALOG } from "~/utils/evalCatalog"
+import { isItemAllPass } from "~/utils/reportMetrics"
 
 useSeoMeta({
   title: "翻譯評測題庫 (54 題)"
@@ -74,7 +75,12 @@ const filteredItems = computed(() => {
       return false
     }
     if (selectedStatus.value === "has-fail" && !hasAnyFail(item.id)) return false
-    if (selectedStatus.value === "all-pass" && hasAnyFail(item.id)) return false
+    if (
+      selectedStatus.value === "all-pass" &&
+      !isItemAllPass(providerIds.value, itemResultsById.value[item.id] ?? {})
+    ) {
+      return false
+    }
 
     if (q) {
       const haystack = `${item.id} ${item.source} ${item.notes} ${item.reference ?? ""}`.toLowerCase()

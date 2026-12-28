@@ -168,18 +168,31 @@ const simulatedLineReply = computed(() =>
   )
 )
 
+// 分別監聽單一 query 參數，避免 switchTab() 只更新 tab 時連帶覆寫使用者編輯中的譯文或安全檢測輸入
 watch(
-  () => route.query,
-  (query) => {
-    if (query.tab === "safety" || query.tab === "translation") {
-      activeTab.value = query.tab
+  () => route.query.tab,
+  (tab) => {
+    if (tab === "safety" || tab === "translation") {
+      activeTab.value = tab
     }
-    if (typeof query.item === "string" && benchmarkItemMap[query.item]) {
-      selectedItemId.value = query.item
-      candidateText.value = benchmarkItemMap[query.item]!.reference ?? ""
+  }
+)
+
+watch(
+  () => route.query.item,
+  (item) => {
+    if (typeof item === "string" && benchmarkItemMap[item]) {
+      selectedItemId.value = item
+      candidateText.value = benchmarkItemMap[item]!.reference ?? ""
     }
-    if (typeof query.text === "string" && query.text.trim()) {
-      safetyInputText.value = query.text
+  }
+)
+
+watch(
+  () => route.query.text,
+  (text) => {
+    if (typeof text === "string" && text.trim()) {
+      safetyInputText.value = text
     }
   }
 )

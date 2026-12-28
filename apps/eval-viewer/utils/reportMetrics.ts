@@ -7,6 +7,9 @@ import type {
   BenchmarkMode,
   BenchmarkReportJson,
   HardCheckResult,
+  JudgeHardChecks,
+  JudgeResult,
+  JudgeScores,
   ProviderTierSummary,
   RateBucket,
   ScoreAxis,
@@ -37,6 +40,41 @@ const isValidHardCheck = (val: unknown): val is HardCheckResult => {
   )
 }
 
+const isValidJudgeScore = (val: unknown): val is 0 | 1 | 2 =>
+  val === 0 || val === 1 || val === 2
+
+const isValidJudgeHardChecks = (val: unknown): val is JudgeHardChecks => {
+  if (!isRecord(val)) return false
+  return (
+    typeof val.direction === "boolean" &&
+    typeof val.negation === "boolean" &&
+    typeof val.numbers === "boolean" &&
+    typeof val.noAddedInfo === "boolean" &&
+    typeof val.certainty === "boolean"
+  )
+}
+
+const isValidJudgeScores = (val: unknown): val is JudgeScores => {
+  if (!isRecord(val)) return false
+  return (
+    isValidJudgeScore(val.tone) &&
+    isValidJudgeScore(val.naturalness) &&
+    isValidJudgeScore(val.cultural)
+  )
+}
+
+const isValidJudgeResult = (val: unknown): val is JudgeResult => {
+  if (!isRecord(val)) return false
+  return (
+    typeof val.id === "string" &&
+    isValidJudgeHardChecks(val.hard) &&
+    isStringArray(val.hardFailReasons) &&
+    isValidJudgeScores(val.scores) &&
+    (val.softening === "none" || val.softening === "allowed" || val.softening === "forbidden") &&
+    typeof val.comment === "string"
+  )
+}
+
 const isValidItemRunResult = (val: unknown): val is BenchmarkItemRunResult => {
   if (!isRecord(val)) return false
   if (typeof val.id !== "string" || (val.mode !== "zh" && val.mode !== "id")) return false
@@ -45,6 +83,8 @@ const isValidItemRunResult = (val: unknown): val is BenchmarkItemRunResult => {
   if (typeof val.latencyMs !== "number" || Number.isNaN(val.latencyMs)) return false
   if (val.hardCheck !== null && !isValidHardCheck(val.hardCheck)) return false
   if (typeof val.hardPass !== "boolean" || typeof val.judgeError !== "boolean") return false
+  // 必須明確為 null 或完整 JudgeResult；若缺少或殘缺，summarizeProviderRun() 會把 undefined !== null 當成已評分並在讀 scores 時拋錯
+  if (val.judge !== null && !isValidJudgeResult(val.judge)) return false
   return true
 }
 
@@ -226,6 +266,13 @@ export const summarizeProviderRun = (
     p95LatencyMs: computePercentile(latencies, 95)
   }
 }
+
+// 局部報告中缺少結果代表「未測」，不可因沒有 FAIL 就誤列為「全數 PASS」；必須所有選定 Provider 都有 hardPass === true 紀錄
+export const isItemAllPass = (
+  providerIds: readonly string[],
+  runsByProvider: Readonly<Record<string, BenchmarkItemRunResult | undefined>>
+): boolean =>
+  providerIds.length > 0 && providerIds.every((pid) => runsByProvider[pid]?.hardPass === true)
 
 export const summarizeBenchmarkReport = (
   report: BenchmarkReportJson
