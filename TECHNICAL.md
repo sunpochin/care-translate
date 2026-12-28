@@ -763,6 +763,40 @@ To improve usability for employers and Indonesian caregivers, system commands us
 - **Use one cheap model for all tasks**: rejected because audio transcription and photo OCR have higher safety risk than short text translation.
 - **Replace every Gemini path at once**: rejected because the reported quality gap is limited to text translation; changing audio and photo together would enlarge the safety and rollback surface without evidence.
 
+## 加值連結簽章與對外網域（checkout signed link）
+
+過去 `/payment/checkout` 的 `GET` 與 `POST` 僅以正規式檢查 `tenantId` 形狀，未驗證連結是否由 bot 簽發，任何人只要改網址裡的 `tenantId` 就能替任意（甚至不存在的）租戶建立 pending 訂單、寫入 `tenants` 資料表並佔住每戶每月 NT\$50 加值上限。同時，`POST /payment/checkout` 送給藍新的 `NotifyURL`／`ReturnURL`／`ClientBackURL` 也直接從 `c.req.url` 推算網域。本次修改如下：
+
+1. **HMAC-SHA256 簽章加值連結（`src/payment/checkoutLink.ts`）**：
+   - `/加值`、`/線上付款`（`src/webhook/textCommands.ts`）透過 `buildSignedCheckoutUrl` 簽發帶 `tenantId`、`exp`（有效 60 分鐘，`CHECKOUT_LINK_TTL_SECONDS = 3600`）與 `sig`（base64url）的結帳連結；簽章內容帶版本前綴 `care-translate/checkout-link/v1\n<tenantId>\n<exp>`。
+   - `/payment/checkout` `GET` 與 `POST` 在碰觸 D1 `tenants`／`prepaid_orders` 之前以 `crypto.subtle.verify`（常數時間比對）驗章，並將簽章欄位以 `<input type="hidden">` 帶入表單提交。過期回 `403 EXPIRED_LINK_PAGE`，缺少／竄改回 `403 INVALID_LINK_PAGE`。
+   - **獨立密鑰且 fail-closed**：使用獨立 Worker secret `CHECKOUT_LINK_SECRET`（修剪空白後 UTF-8 長度須 `>= 32 bytes`，不共用 `LINE_CHANNEL_SECRET`，避免任一邊輪替密鑰影響另一邊）。當 `PAYMENTS_ENABLED="true"` 卻未設定或密鑰過短時，`/加值` 回雙語暫停提示並發送 `sendAlert`，`/payment/checkout` 回 `503 UNAVAILABLE_PAGE`，絕不退回成未簽章模式。
+   - 允許合法的新 LINE 使用者在還沒翻譯過任何訊息之前就先 `/加值`（只要持有 bot 在群組／對話簽出的有效連結，建單仍照舊建立錢包列，不會誤擋新戶）。
+2. **`PUBLIC_APP_ORIGIN` 嚴格驗證與 fail-closed（`src/routes/payment.ts`、`src/webhook/textCommands.ts`）**：
+   - `getPublicAppOrigin` 僅接受純 HTTPS origin（無路徑、query 或 hash；非 localhost）。`/加值` 缺失或無效時 fail-closed 並告警，不退回假網域；`POST /payment/checkout` 在呼叫 `createPrepaidOrder` **之前**先驗證 origin，非本機 loopback 缺失或無效時回 `503` 且不寫入任何 `pending` 訂單，避免白白佔住租戶 NT\$50 月上限。
+3. **`mismatch` 回傳頁 `/客服` 文案修正**：
+   - `RETURN_PAGE_COPY.mismatch` 曾指引使用者「傳送 `/客服`」，但程式沒有這個指令，傳了會被當成一般訊息翻譯或遭陌生人私訊閘門擋下。改為請使用者先截圖保留畫面，再透過 LINE 聯繫我們（專屬 `/客服` 指令列為後續產品功能決定）。
+
+### Rejected alternatives
+
+- **共用 `LINE_CHANNEL_SECRET`**：輪替 LINE webhook 密鑰會讓進行中的結帳連結全部失效，反之亦然，違反密鑰隔離原則。
+- **在 KV 存一次性 nonce 表格**：需要額外 KV 寫入與清理，在使用者打開頁面後又重新整理或送出表單時容易把正常結帳踢掉；短期 60 分鐘 TTL＋已存在的每月 NT\$50 上限已足夠封住跨戶濫用。
+- **密鑰未設定時退回允許未簽章連結**：等於部署漏設密鑰時靜默關閉保護，高風險付款入口必須 fail-closed。
+
+## LINE 雙語圖文選單（Rich Menu）與部署腳本
+
+- **單一真相來源**：`src/line/richMenu.ts` 集中定義 `RICH_MENU_SIZE`（`2500 × 843` compact）、`RICH_MENU_TILES`（2×2 雙語四格）、`validateRichMenu()`、`buildRichMenuSvg()` 與 `inspectRichMenuImage()`。JSON 熱區座標與 SVG 圖面由同一份資料衍生，不會錯位；模組本身不依賴 Node 內建 API，可同時在 Worker／測試／CLI 腳本使用。
+- **選用四格 compact 對應既有指令**：`/用量`、`讀取文字`、`/加值`、`/說明`，色彩沿用 `src/line/flexMessage.ts`。採用 `2500 × 843` 而非 `2500 × 1686`，減少手機對話遮蔽並保持足夠大的點擊熱區。
+- **部署腳本 `scripts/setup-rich-menu.ts`**：支援 `--dry-run`（離線驗證 JSON）、`--write-svg`（輸出雙語 SVG）、`--apply`（先驗證圖片魔數／大小／像素再建選單、上傳圖片與設預設；上傳失敗時會嘗試回復刪除空選單）、`--list`、`--cleanup`（只清同名且非預設的舊選單）與 `--delete`。操作流程與平台限制見 [`docs/ops/rich-menu.md`](docs/ops/rich-menu.md)。
+- **平台限制（1:1 vs 群組）**：LINE Rich Menu 只顯示在 1:1 聊天室，不會出現在群組。在「群組開放、私訊關閉」設定下，非白名單陌生人點按鈕會先收到「請到群組使用」提示（`groupOnlyHint.ts`）；白名單 1:1 使用者與 owner 可直接執行指令。
+
+### Rejected alternatives
+
+- **在 Rich Menu 放 `/緊急聯絡` 按鈕**：`src/webhook/textCommands.ts` 目前沒有該指令，放上去會落入翻譯模型並浪費額度；緊急狀況現階段由 `src/translate/safetyGuard.ts` 自動偵測並附加 `EMERGENCY_CONTACT`。
+- **同時放 `/訂閱` 與 `/加值`**：推廣期兩者回傳同一張價目卡，且付費開啟後 `/訂閱` 仍含舊版月費文案，並排只會混淆使用者。
+- **把 `sharp` 當成執行期依賴轉 PNG**：避免為了一次性手動部署腳本新增原生二進位套件；改為產出零依賴 SVG（並使用幾何圖示避免缺 Emoji 字型亂碼），部署時接受 `--image=<path>` 或自動偵測本機 `rsvg-convert`／`magick`。
+- **把 `/後台` 放進共用選單**：屬 owner 專用 1:1 指令，不可曝露於共用圖文選單。
+
 ## Nuxt 3 公開唯讀 AI 照護評測與安全基準面板（`apps/eval-viewer`，Issue #10）
 
 為了讓維護者、母語抽查者與外部審查者不必翻閱數千行 JSON 或本機 CLI log 就能檢驗翻譯品質與安全防線，在 `apps/eval-viewer/` 新增以 **Nuxt 3 + Vue 3 (`<script setup lang="ts">`) + Tailwind CSS + Vitest** 建置的純靜態（SSG）互動式儀表板。
