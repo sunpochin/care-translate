@@ -48,7 +48,7 @@ LINE Reply API remains the right default for caregiver conversation flow because
 - [x] Reject LINE audio messages longer than 60 seconds before fetching content or calling Gemini.
 - [x] Keep photo processing on demand through KV + quick reply instead of automatic OCR on every image.
 - [x] Put Gemini and OpenAI behind one translation provider contract (Issue #52) so a dedicated translation API can be added and compared without touching the webhook or the metering code.
-- [ ] Add a lightweight in-isolate circuit breaker for repeated Gemini 429/503/timeout bursts.
+- [x] Add a lightweight in-isolate circuit breaker for repeated provider 429/503/timeout bursts (see 「Provider 輕量級熔斷器」below).
 - [ ] Re-evaluate a dedicated translation API only after production token logs show text translation cost is material.
 
 ### Design Decisions
@@ -316,6 +316,25 @@ LINE access token 過期時，翻譯與告警推播會「一起」失敗，而�
 ### 語音的翻譯步驟
 
 語音任務有兩個步驟（逐字稿、翻譯逐字稿），兩步都走 audio 這條 chain，所以即使設了 `OPENAI_API_KEY`，逐字稿的翻譯仍由 Gemini 做——這是沿用改版前的行為，不是新決定。扣量以「做逐字稿那家」的音訊價格計一次，因為語音是以整個任務、而不是以步驟計費；要改成翻譯步驟也走 OpenAI，必須連音訊計價一起重新評估。
+
+### Provider 輕量級熔斷器（in-isolate）
+
+當單一 provider 連續發生暫時性故障（timeout／429／503）時，如果每則照護訊息都硬打一次並乾等 15 秒逾時，看護只會覺得機器人卡住。`src/translate/circuitBreaker.ts` 提供純記憶體、無外部相依的 in-isolate 熔斷器，整合進 `src/translate/providerRouter.ts`：
+
+- **三態與預設參數**：以 `TranslationProviderId` 為單位維護 `closed` → `open` → `half-open`。連續 3 次可跳脫失敗（`timeout`、`rate_limit`、`service_unavailable`）後開啟熔斷，冷卻 60 秒（`DEFAULT_CIRCUIT_FAILURE_THRESHOLD = 3`、`DEFAULT_CIRCUIT_COOLDOWN_MS = 60_000`）。冷卻期內 `runChain` 直接跳過該 provider、秒切 fallback；期滿後僅放行第一筆請求做 `half-open` 探測（其餘併發請求立即走 fallback 避免驚群），探測成功即關閉恢復，遇可跳脫失敗則重啟冷卻；若探測遇非跳脫失敗（如截斷或 400），代表上游仍有回應，僅釋放探測鎖而不重啟冷卻。
+- **只計算暫時性上游失敗**：`src/translate/provider.ts` 新增 `ProviderFailureKind` 與 per-call `ProviderCallOptions.onFailure` callback，維持既有 `Promise<string | null>` 回傳契約不變。`MAX_TOKENS` 截斷、空回應、400 等多半屬單則訊息特徵，既不累加失敗數也不清零既有連續失敗數，避免誤把唯一支援語音／照片的 Gemini 整家關掉。
+- **與既有 client 重試的單位對齊**：`src/gemini/client.ts` 會在單次呼叫內先重試 429／503 兩次，重試用盡後才呼叫一次 `onFailure`，確保熔斷門檻以「邏輯 provider 呼叫」計算，不會一次短暫抖動就把門檻打穿。
+- **世代碼（generation）防污染**：每次狀態切換遞增單調遞增的世代碼（不隨 `reset` 歸零），熔斷前或 `reset` 前就飛出去的慢請求回來時會被忽略，避免誤關剛開啟的冷卻或污染新狀態。
+- **預檢與全熔斷降級**：熔斷跳過留在 `runChain` 而不放進 `resolveProviderChain`，確保 `estimateTaskUnits` 仍以設定值估算最壞成本（避免冷卻滿剛好探測成功時預檢只看低價卻扣高價）。若 chain 內所有 provider 都在冷卻中，會記錄 `translation_all_circuits_open` 與 `translation_chain_exhausted`、保留既有的 `alertOnExhausted` 告警並回 `{ ok: false, text: null, providerId: null }`，不扣量也不外洩任何訊息原文。
+- **隱私與可測性**：狀態轉換與跳過事件只透過 `safeLog` 記固定事件名、provider id、步驟標籤、失敗分類枚舉與失敗次數，不含原文、prompt、錯誤訊息或金鑰；支援注入時鐘、`createProviderRouter(..., { circuitBreaker })` 與模組層級 `resetProviderCircuitBreaker`。
+
+#### Rejected alternatives
+
+- **熔斷狀態存 KV 或 D1**：跨 isolate 共享狀態會在每則訊息的關鍵路徑多一次網路 I/O，也可能受最終一致性與故障時的讀寫錯誤拖累；輕量級 in-isolate 記憶體狀態足以在同一個熱 isolate 裡擋掉連續逾時風暴。
+- **把 `callGemini`／`callOpenAI` 回傳值改成物件**：會破壞驗證腳本、benchmark 腳本與多個既有測試的 `string | null` 契約；改用 per-call optional `onFailure` callback 兼顧型別安全與併發隔離。
+- **在 `resolveProviderChain` 過濾掉開啟中的 provider**：會讓 `estimateTaskUnits` 在冷卻邊界少估成本，也會把「熔斷冷卻中」混同成「沒設定 API key」（`translation_provider_unavailable`）。
+- **任何 `null` 回傳都累計熔斷**：連續幾則長訊息觸發 `MAX_TOKENS` 或格式錯誤就關掉 Gemini，會把所有看護的文字備援、語音與照片一起停擺。
+- **在本 PR 順手做 `alertOnExhausted` 告警去重**：屬於獨立的告警節流議題，避免擴大本次改動範圍；若日後全熔斷期間告警過吵，再另開 issue 處理。
 
 ### Rejected alternatives
 
