@@ -432,6 +432,17 @@ paymentRoute.post("/payment/checkout", async (c) => {
     return c.html(UNKNOWN_PRODUCT_PAGE, 400)
   }
 
+  // 部署設定缺少或誤設 PUBLIC_APP_ORIGIN 時 fail-closed，而且必須在 createPrepaidOrder 之前檢查，
+  // 否則即使最後回 503 仍會留下 pending 訂單、白白佔住租戶 NT$50 月上限 30 分鐘。
+  // 僅允許本機測試 loopback 退回請求 origin，避免代理或異常主機標頭把回呼導向非預期網址。
+  const requestUrl = new URL(c.req.url)
+  const isLocalLoopback = requestUrl.hostname === "localhost" || requestUrl.hostname === "127.0.0.1"
+  const origin = getPublicAppOrigin(c.env) ?? (isLocalLoopback ? requestUrl.origin : null)
+  if (!origin) {
+    safeLog({ type: "payment_public_origin_missing" })
+    return c.html(UNAVAILABLE_PAGE, 503)
+  }
+
   const orderId = generateOrderId()
   // 同一個 now 算上限範圍與說明頁的重置日期，避免剛好跨過午夜時兩邊講的是不同月份。
   const now = new Date()
@@ -460,15 +471,6 @@ paymentRoute.post("/payment/checkout", async (c) => {
     return c.html(renderCapReachedPage(usage, now), 409)
   }
 
-  // 部署設定缺少或誤設 PUBLIC_APP_ORIGIN 時 fail-closed（僅允許本機測試 loopback 退回請求 origin），
-  // 避免代理或 Host 標頭被竄改時把藍新 NotifyURL／ReturnURL 導向非預期主機。
-  const requestUrl = new URL(c.req.url)
-  const isLocalLoopback = requestUrl.hostname === "localhost" || requestUrl.hostname === "127.0.0.1"
-  const origin = getPublicAppOrigin(c.env) ?? (isLocalLoopback ? requestUrl.origin : null)
-  if (!origin) {
-    safeLog({ type: "payment_public_origin_missing" })
-    return c.html(UNAVAILABLE_PAGE, 503)
-  }
   const trade = await createNewebPayTrade(
     {
       orderId,

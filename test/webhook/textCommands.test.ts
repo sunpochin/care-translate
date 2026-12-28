@@ -136,6 +136,7 @@ describe("POST /webhook 系統指令", () => {
           ...TEST_ENV,
           DB: mockDb,
           PAYMENTS_ENABLED: "true",
+          PUBLIC_APP_ORIGIN: "https://care-translate.example.workers.dev",
           CHECKOUT_LINK_SECRET: "test-checkout-link-secret-32-bytes!!"
         },
         ctx
@@ -208,6 +209,7 @@ describe("POST /webhook 系統指令", () => {
             ...TEST_ENV,
             DB: mockDb,
             PAYMENTS_ENABLED: "true",
+            PUBLIC_APP_ORIGIN: "https://care-translate.example.workers.dev",
             CHECKOUT_LINK_SECRET: "test-checkout-link-secret-32-bytes!!"
           },
           ctx

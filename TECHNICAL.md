@@ -697,10 +697,10 @@ To improve usability for employers and Indonesian caregivers, system commands us
 1. **HMAC-SHA256 簽章加值連結（`src/payment/checkoutLink.ts`）**：
    - `/加值`、`/線上付款`（`src/webhook/textCommands.ts`）透過 `buildSignedCheckoutUrl` 簽發帶 `tenantId`、`exp`（有效 60 分鐘，`CHECKOUT_LINK_TTL_SECONDS = 3600`）與 `sig`（base64url）的結帳連結；簽章內容帶版本前綴 `care-translate/checkout-link/v1\n<tenantId>\n<exp>`。
    - `/payment/checkout` `GET` 與 `POST` 在碰觸 D1 `tenants`／`prepaid_orders` 之前以 `crypto.subtle.verify`（常數時間比對）驗章，並將簽章欄位以 `<input type="hidden">` 帶入表單提交。過期回 `403 EXPIRED_LINK_PAGE`，缺少／竄改回 `403 INVALID_LINK_PAGE`。
-   - **獨立密鑰且 fail-closed**：使用獨立 Worker secret `CHECKOUT_LINK_SECRET`（不共用 `LINE_CHANNEL_SECRET`，避免任一邊輪替密鑰影響另一邊）。當 `PAYMENTS_ENABLED="true"` 卻未設定 `CHECKOUT_LINK_SECRET` 時，`/加值` 回雙語暫停提示並發送 `sendAlert`，`/payment/checkout` 回 `503 UNAVAILABLE_PAGE`，絕不退回成未簽章模式。
+   - **獨立密鑰且 fail-closed**：使用獨立 Worker secret `CHECKOUT_LINK_SECRET`（修剪空白後 UTF-8 長度須 `>= 32 bytes`，不共用 `LINE_CHANNEL_SECRET`，避免任一邊輪替密鑰影響另一邊）。當 `PAYMENTS_ENABLED="true"` 卻未設定或密鑰過短時，`/加值` 回雙語暫停提示並發送 `sendAlert`，`/payment/checkout` 回 `503 UNAVAILABLE_PAGE`，絕不退回成未簽章模式。
    - 允許合法的新 LINE 使用者在還沒翻譯過任何訊息之前就先 `/加值`（只要持有 bot 在群組／對話簽出的有效連結，建單仍照舊建立錢包列，不會誤擋新戶）。
-2. **`POST /payment/checkout` 優先使用 `PUBLIC_APP_ORIGIN`（`src/routes/payment.ts`）**：
-   - 改為 `getPublicAppOrigin(c.env) ?? new URL(c.req.url).origin`，確保送給藍新的回呼／回傳網址以部署設定為準，只有在未設定（本機或測試）時才退回請求本身的 origin。
+2. **`PUBLIC_APP_ORIGIN` 嚴格驗證與 fail-closed（`src/routes/payment.ts`、`src/webhook/textCommands.ts`）**：
+   - `getPublicAppOrigin` 僅接受純 HTTPS origin（無路徑、query 或 hash；非 localhost）。`/加值` 缺失或無效時 fail-closed 並告警，不退回假網域；`POST /payment/checkout` 在呼叫 `createPrepaidOrder` **之前**先驗證 origin，非本機 loopback 缺失或無效時回 `503` 且不寫入任何 `pending` 訂單，避免白白佔住租戶 NT\$50 月上限。
 3. **`mismatch` 回傳頁 `/客服` 文案修正**：
    - `RETURN_PAGE_COPY.mismatch` 曾指引使用者「傳送 `/客服`」，但程式沒有這個指令，傳了會被當成一般訊息翻譯或遭陌生人私訊閘門擋下。改為請使用者先截圖保留畫面，再透過 LINE 聯繫我們（專屬 `/客服` 指令列為後續產品功能決定）。
 

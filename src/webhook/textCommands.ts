@@ -34,18 +34,18 @@ import {
   TOP_UP_LINK_UNAVAILABLE_MESSAGE
 } from "./messages"
 
-// 正式與 staging 都應在部署設定明確設定 PUBLIC_APP_ORIGIN（Issue #50）；這裡的常數只是本機
-// `wrangler dev`／測試沒有對應設定檔時的最後防線，公開程式碼不寫死真實網域。
-const DEFAULT_APP_ORIGIN = "https://indo-tw-translate-bot.example.workers.dev"
-
 // 連結一定要帶簽章（tenantId + 到期時間）：結帳頁只信任 bot 簽過的 tenantId，
 // 否則任何人改網址裡的 tenantId 就能替別戶建 pending 單、佔住對方的月加值上限。
-// 密鑰沒設定回 null，由呼叫端改回「暫時無法使用」，絕不退回成發出未簽章連結。
-const getCheckoutUrl = async (tenantId: string, env: Env): Promise<string | null> => {
+// 密鑰或 PUBLIC_APP_ORIGIN 缺失／無效時一律回對應錯誤原因，絕不退回成未簽章連結或假網域。
+type CheckoutUrlResult =
+  { ok: true; url: string } | { ok: false; reason: "secret_missing" | "origin_missing" }
+
+const getCheckoutUrl = async (tenantId: string, env: Env): Promise<CheckoutUrlResult> => {
   const secret = getCheckoutLinkSecret(env)
-  if (!secret) return null
-  const origin = getPublicAppOrigin(env) ?? DEFAULT_APP_ORIGIN
-  return buildSignedCheckoutUrl(origin, tenantId, secret)
+  if (!secret) return { ok: false, reason: "secret_missing" }
+  const origin = getPublicAppOrigin(env)
+  if (!origin) return { ok: false, reason: "origin_missing" }
+  return { ok: true, url: await buildSignedCheckoutUrl(origin, tenantId, secret) }
 }
 
 // 目錄讀取失敗就當作沒有商品：加值卡片本身會顯示雙語的「目前沒有用量包」，不該讓整個指令沒回應。
@@ -210,25 +210,35 @@ export const handleTextCommand = async (
     }
 
     const targetId = tenantId ?? "default"
-    const checkoutUrl = await getCheckoutUrl(targetId, env)
-    if (!checkoutUrl) {
-      // 付費入口開了卻沒有簽章密鑰是部署設定錯誤：使用者只看到暫時無法使用，管理者要收到告警才會發現。
-      // 刻意不用 buildTopUpFlexContainer(products, null)：那張價目卡寫的是「推廣期免費」，在付費期講這句會誤導。
-      safeLog({ type: "payment_checkout_link_secret_missing" })
-      await sendAlert(
-        "PAYMENTS_ENABLED 已開啟但未設定 CHECKOUT_LINK_SECRET，/加值 無法發出付款連結",
-        env
-      )
+    const checkoutResult = await getCheckoutUrl(targetId, env)
+    if (!checkoutResult.ok) {
+      // 付費入口開了卻缺少合法密鑰或 PUBLIC_APP_ORIGIN 是部署設定錯誤：使用者只看到暫時無法使用，
+      // 管理者要收到告警才會發現。刻意不用 buildTopUpFlexContainer(products, null)：那張價目卡寫的是「推廣期免費」。
+      if (checkoutResult.reason === "secret_missing") {
+        safeLog({ type: "payment_checkout_link_secret_missing" })
+        await sendAlert(
+          "PAYMENTS_ENABLED 已開啟但未設定或過短的 CHECKOUT_LINK_SECRET，/加值 無法發出付款連結",
+          env
+        )
+      } else {
+        safeLog({ type: "payment_public_origin_missing" })
+        await sendAlert(
+          "PAYMENTS_ENABLED 已開啟但未設定或無效的 PUBLIC_APP_ORIGIN，/加值 無法發出付款連結",
+          env
+        )
+      }
       await replyTextWithAlert(
         event.replyToken,
         TOP_UP_LINK_UNAVAILABLE_MESSAGE,
         env,
-        "回覆使用者失敗（加值連結密鑰未設定）"
+        checkoutResult.reason === "secret_missing"
+          ? "回覆使用者失敗（加值連結密鑰未設定）"
+          : "回覆使用者失敗（加值連結網域未設定）"
       )
       return true
     }
     const products = await loadActiveProducts(env)
-    const flex = buildTopUpFlexContainer(products, checkoutUrl)
+    const flex = buildTopUpFlexContainer(products, checkoutResult.url)
     await replyFlexWithAlert(
       event.replyToken,
       "加值用量：選擇用量包並前往付款頁面 / Isi ulang kuota: pilih paket dan lanjut ke halaman pembayaran",

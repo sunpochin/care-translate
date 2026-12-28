@@ -945,4 +945,52 @@ describe("加值連結簽章防護（防止跨戶佔用額度與 tenants 污染�
     expect(await postRes.text()).toContain("加值連結已過期")
     expect(await countTenantsAndOrders(tenantId)).toEqual({ tenants: 0, orders: 0 })
   })
+
+  it("非 loopback 主機缺少或誤設 PUBLIC_APP_ORIGIN 時，POST /payment/checkout 在建單前 fail-closed 回 503 且不留孤兒訂單", async () => {
+    const tenantId = fakeLineUserId()
+    const signed = await signCheckoutLink(tenantId, testCheckoutSecret)
+    const badOrigins: Array<string | undefined> = [
+      undefined,
+      "http://care.example.workers.dev",
+      "https://care.example.workers.dev/subpath"
+    ]
+    for (const origin of badOrigins) {
+      const res = await app.request(
+        "https://worker.example.com/payment/checkout",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ ...signed, productId: "pack_100" }).toString()
+        },
+        { ...env, PUBLIC_APP_ORIGIN: origin }
+      )
+      expect(res.status, String(origin)).toBe(503)
+      expect(await countTenantsAndOrders(tenantId)).toEqual({ tenants: 0, orders: 0 })
+    }
+  })
+
+  it("CHECKOUT_LINK_SECRET 短於 32 bytes 時，GET／POST /payment/checkout 皆 fail-closed 回 503 且不寫入資料庫", async () => {
+    const tenantId = fakeLineUserId()
+    const signed = await signCheckoutLink(tenantId, testCheckoutSecret)
+    const shortSecretEnv = { ...env, CHECKOUT_LINK_SECRET: "too-short-secret" }
+
+    const getRes = await app.request(
+      `http://localhost/payment/checkout?${new URLSearchParams({ ...signed }).toString()}`,
+      {},
+      shortSecretEnv
+    )
+    expect(getRes.status).toBe(503)
+
+    const postRes = await app.request(
+      "http://localhost/payment/checkout",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ ...signed, productId: "pack_100" }).toString()
+      },
+      shortSecretEnv
+    )
+    expect(postRes.status).toBe(503)
+    expect(await countTenantsAndOrders(tenantId)).toEqual({ tenants: 0, orders: 0 })
+  })
 })

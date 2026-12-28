@@ -32,9 +32,9 @@ export interface Env {
   // 用於多租戶方案與翻譯額度控管的 D1 資料庫綁定
   DB?: D1Database
 
-  // 對外可見的 Worker 網域，用於組裝 LINE 訊息裡的加值／付款連結；正式與 staging 都已在
-  // wrangler.jsonc 明確設定（Issue #50），這裡的 optional 只是為了本機 `wrangler dev`／測試沒有
-  // 對應設定檔時仍可運作；那種情況才會退回正式站網域，Cloudflare 上的兩個環境不會用到這個退回值。
+  // 對外可見的 Worker origin（必須為純 HTTPS origin，無路徑或 query），用於組裝加值連結與藍新回呼網址；
+  // 正式與 staging 都已在 wrangler.jsonc 明確設定（Issue #50）。付費開啟卻缺失或無效時 fail-closed
+  // （/加值 不發連結、非本機 loopback 的 /payment/checkout 回 503），絕不退回假網域。
   PUBLIC_APP_ORIGIN?: string
 
   // 加值連結的 HMAC 簽章密鑰（Worker secret，見 src/payment/checkoutLink.ts）。刻意另立一把而不沿用
