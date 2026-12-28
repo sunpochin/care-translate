@@ -646,3 +646,17 @@ To improve usability for employers and Indonesian caregivers, system commands us
 - **Use Flash-Lite for text translation**: rejected after production-style examples showed meaning-changing errors for household actions and objects. Keeping all final translation paths on Flash is simpler and safer than adding fragile routing rules.
 - **Use one cheap model for all tasks**: rejected because audio transcription and photo OCR have higher safety risk than short text translation.
 - **Replace every Gemini path at once**: rejected because the reported quality gap is limited to text translation; changing audio and photo together would enlarge the safety and rollback surface without evidence.
+
+## LINE 雙語圖文選單（Rich Menu）與部署腳本
+
+- **單一真相來源**：`src/line/richMenu.ts` 集中定義 `RICH_MENU_SIZE`（`2500 × 843` compact）、`RICH_MENU_TILES`（2×2 雙語四格）、`validateRichMenu()`、`buildRichMenuSvg()` 與 `inspectRichMenuImage()`。JSON 熱區座標與 SVG 圖面由同一份資料衍生，不會錯位；模組本身不依賴 Node 內建 API，可同時在 Worker／測試／CLI 腳本使用。
+- **選用四格 compact 對應既有指令**：`/用量`、`讀取文字`、`/加值`、`/說明`，色彩沿用 `src/line/flexMessage.ts`。採用 `2500 × 843` 而非 `2500 × 1686`，減少手機對話遮蔽並保持足夠大的點擊熱區。
+- **部署腳本 `scripts/setup-rich-menu.ts`**：支援 `--dry-run`（離線驗證 JSON）、`--write-svg`（輸出雙語 SVG）、`--apply`（先驗證圖片魔數／大小／像素再建選單、上傳圖片與設預設；上傳失敗時會嘗試回復刪除空選單）、`--list`、`--cleanup`（只清同名且非預設的舊選單）與 `--delete`。操作流程與平台限制見 [`docs/ops/rich-menu.md`](docs/ops/rich-menu.md)。
+- **平台限制（1:1 vs 群組）**：LINE Rich Menu 只顯示在 1:1 聊天室，不會出現在群組。在「群組開放、私訊關閉」設定下，非白名單陌生人點按鈕會先收到「請到群組使用」提示（`groupOnlyHint.ts`）；白名單 1:1 使用者與 owner 可直接執行指令。
+
+### Rejected alternatives
+
+- **在 Rich Menu 放 `/緊急聯絡` 按鈕**：`src/webhook/textCommands.ts` 目前沒有該指令，放上去會落入翻譯模型並浪費額度；緊急狀況現階段由 `src/translate/safetyGuard.ts` 自動偵測並附加 `EMERGENCY_CONTACT`。
+- **同時放 `/訂閱` 與 `/加值`**：推廣期兩者回傳同一張價目卡，且付費開啟後 `/訂閱` 仍含舊版月費文案，並排只會混淆使用者。
+- **把 `sharp` 當成執行期依賴轉 PNG**：避免為了一次性手動部署腳本新增原生二進位套件；改為產出零依賴 SVG（並使用幾何圖示避免缺 Emoji 字型亂碼），部署時接受 `--image=<path>` 或自動偵測本機 `rsvg-convert`／`magick`。
+- **把 `/後台` 放進共用選單**：屬 owner 專用 1:1 指令，不可曝露於共用圖文選單。

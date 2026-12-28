@@ -13,7 +13,8 @@
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\" \"scripts/**/*.ts\"",
     "format:check": "prettier --check \"src/**/*.ts\" \"test/**/*.ts\" \"scripts/**/*.ts\"",
     "verify:audio": "tsx scripts/verify-audio.ts",
-    "benchmark:translation": "tsx scripts/benchmark-translation.ts"
+    "benchmark:translation": "tsx scripts/benchmark-translation.ts",
+    "rich-menu:setup": "tsx scripts/setup-rich-menu.ts"
   },
   "dependencies": {
     "hono": "^4.6.14"

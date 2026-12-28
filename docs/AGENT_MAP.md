@@ -39,6 +39,7 @@
 | 訂閱權益（premium）授予、撤銷、到期判定 | `src/db/entitlements.ts`（append-only 權益帳本；開通一律走 `grantSubscription`），設計與階段路線見 [`docs/product/entitlement-model.md`](product/entitlement-model.md) | `test/db/entitlements.test.ts`（真 D1）、`test/auth/quotaEntitlement.test.ts`（真 D1，到期降級與只降不升） |
 | 藍新金流（NewebPay）串接、簽章、callback 狀態機 | `src/payment/newebpay.ts`、`src/routes/payment.ts`，詳細狀態機見 [`docs/payment/newebpay-prepaid.md`](payment/newebpay-prepaid.md) | `test/payment/newebpay.test.ts`、`test/routes/payment.test.ts` |
 | LINE API 呼叫（回覆、推播、抓內容） | `src/line/replyClient.ts`、`src/line/pushClient.ts`、`src/line/contentClient.ts` | 對應同名 `test/line/*.test.ts` |
+| LINE 雙語圖文選單（Rich Menu）規格、SVG 與部署腳本 | `src/line/richMenu.ts`、`scripts/setup-rich-menu.ts`，操作手冊見 [`docs/ops/rich-menu.md`](ops/rich-menu.md) | `test/line/richMenu.test.ts`、`test/scripts/setupRichMenu.test.ts` |
 | 失敗告警（LINE 推播給 owner） | `src/ops/alert.ts`，統一走 `src/webhook/replyWithAlert.ts` 的固定順序 | `test/ops/alert.test.ts` |
 | Log 不得外洩個資的邊界 | `src/privacy/logGuard.ts` | `test/privacy/logGuard.test.ts` |
 | 環境變數與 Cloudflare bindings 型別 | `src/config/env.ts` | — |
