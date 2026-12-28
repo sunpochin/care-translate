@@ -189,8 +189,10 @@ const ASCII_DOSE_UNITS = "(?:[mM][lLgG]|[mM][cC][gG]|[cC][cC]|[iI][uU]|[gGlL])(?
 const HALF_FOLLOW_UNITS = `(?:${MULTI_CHAR_DOSE_OR_TIME_UNITS}|[${SINGLE_CHAR_DOSE_OR_TIME_UNITS}]|${ASCII_DOSE_UNITS})`
 // 照片 OCR 常在數字、量詞與「半」之間插入空白或換行（例如「每次一顆 半」「每次一顆\n半」「每次一 顆半」），
 // 必須原子性地當作完整「1.5」處理，避免漏出整數 1 放行劑量錯誤。
+// 注意「點／点」刻意不列入此處量詞：「早上八點半一顆」「一點半」是時刻（8:30、1:30）而不是 8.5／1.5 劑量，
+// 也不額外抽出 30 分以免放行「每次 30 顆」這種倍數級誤譯。
 const CHINESE_UNIT_PLUS_HALF_PATTERN = new RegExp(
-  `([${CHINESE_NUMERAL_CHARS}]+)\\s*(?:個\\s*半|(?:${MULTI_CHAR_DOSE_OR_TIME_UNITS}|[${DOSE_UNIT_HEAD_CHARS}天日週周月年歲岁度點点克次倍])\\s*半(?!\\s*${HALF_FOLLOW_UNITS}))`,
+  `([${CHINESE_NUMERAL_CHARS}]+)\\s*(?:個\\s*半|(?:${MULTI_CHAR_DOSE_OR_TIME_UNITS}|[${DOSE_UNIT_HEAD_CHARS}天日週周月年歲岁度克次倍])\\s*半(?!\\s*${HALF_FOLLOW_UNITS}))`,
   "g"
 )
 const CHINESE_DIRECT_HALF_PATTERN = new RegExp(

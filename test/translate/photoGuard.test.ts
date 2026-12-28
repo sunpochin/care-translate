@@ -641,5 +641,41 @@ describe("photoGuard（Issue #72）", () => {
     )
     expect(dailyDecimalNotClockLeak.failureType).toBe("number_mismatch")
     expect(dailyDecimalNotClockLeak.mismatchedSections).toEqual(["summary", "translation"])
+
+    const halfHourClockLeak = applyPhotoGuard(
+      buildText("早上八點半一顆", "8.5 tablet sekali minum", "每次 8.5 顆", "無"),
+      FALLBACK
+    )
+    expect(halfHourClockLeak.failureType).toBe("number_mismatch")
+    expect(halfHourClockLeak.mismatchedSections).toEqual(["summary", "translation"])
+
+    const oneThirtyClockLeak = applyPhotoGuard(
+      buildText("下午一點半吃一顆", "1.5 tablet sekali minum", "每次 1.5 顆", "無"),
+      FALLBACK
+    )
+    expect(oneThirtyClockLeak.failureType).toBe("number_mismatch")
+    expect(oneThirtyClockLeak.mismatchedSections).toEqual(["summary", "translation"])
+
+    const validHalfHourClock = applyPhotoGuard(
+      buildText(
+        "早上八點半一顆",
+        "Jam setengah sembilan pagi minum 1 tablet",
+        "早上 8 點半 1 顆",
+        "無"
+      ),
+      FALLBACK
+    )
+    expect(validHalfHourClock.failureType).toBeUndefined()
+
+    const validHalfHourWithHalfDose = applyPhotoGuard(
+      buildText(
+        "早上八點半半顆",
+        "Jam setengah sembilan pagi minum 0.5 tablet",
+        "早上 8 點半 0.5 顆",
+        "無"
+      ),
+      FALLBACK
+    )
+    expect(validHalfHourWithHalfDose.failureType).toBeUndefined()
   })
 })
