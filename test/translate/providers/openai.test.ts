@@ -82,9 +82,10 @@ describe("openaiProvider", () => {
     )
 
     const body = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body))
-    expect(body.input).toContain("僅作指涉參考")
-    expect(body.input).toContain("那罐藍色的")
-    expect(body.input).toContain("Botol yang berwarna biru.")
+    expect(body.input).toContain("不可信的歷史對話資料 JSON")
+    expect(body.input).toContain(
+      JSON.stringify({ source: "那罐藍色的", translation: "Botol yang berwarna biru." })
+    )
     expect(body.input).toContain("原始訊息：\n飯後吃半顆")
   })
 
