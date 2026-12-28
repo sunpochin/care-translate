@@ -761,17 +761,94 @@ export const isUnclearPhotoResult = (sections: PhotoSections, rawText: string): 
 // 子句層級否定詞防護：先依句界切句，再依逗號切子句；
 // 同一句內一旦出現否定詞，後續未帶顯式轉折／肯定引導詞的列舉子句仍延續否定作用域，
 // 避免「請勿於飯前，空腹服用」「Jangan diminum sebelum makan, perut kosong atau sebelum tidur」漏出禁忌綠標；
-// 「別」以負向後顧排除「特別／分別／區別／個別／差別／類別／性別／識別／級別／辨別」，避免誤抑正常用藥提醒。
-const TIMING_SENTENCE_SPLIT_PATTERN = /[。\n；;！？!?]|\.(?!\d)/
+// 「別」排除常見非否定詞（特別／分別／區別／個別／差別／類別／性別／識別／級別／辨別／科別／判別／鑑別／別名），避免誤抑正常用藥提醒。
+const TIMING_HARD_SENTENCE_SPLIT_PATTERN = /[。\n；;！？!?]/
+const TIMING_ABBREVIATION_TOKENS = new Set([
+  "tab",
+  "cap",
+  "no",
+  "dr",
+  "min",
+  "maks",
+  "max",
+  "dlm",
+  "dgn",
+  "pd",
+  "tgl",
+  "utk",
+  "sblm",
+  "tdk",
+  "jgn",
+  "dll",
+  "dsb",
+  "etc",
+  "vs",
+  "mr",
+  "mrs",
+  "ms",
+  "prof",
+  "apt"
+])
 const TIMING_SUBCLAUSE_SPLIT_PATTERN = /[，,]/
 const ZH_TIMING_CLAUSE_NEGATION_PATTERN =
-  /(?:請勿|切勿|勿|不可|不要|不宜|不准|不許|禁|禁止|避免|不能|不需|不用|不必|不得|停用|暫停|(?<![特分區個差類性識級辨])別|不應|不建議)/
+  /(?:請勿|切勿|勿|不可|不要|不宜|不准|不許|不吃|不服|不行|不是|不適合|不適宜|無須|無需|忌|切忌|禁|禁止|避免|不能|不需|不用|不必|不得|停用|停服|停吃|停止|暫停|(?<![特分區個差類性識級辨科判鑑])別(?!名)|不應|不建議)/
 const ID_TIMING_CLAUSE_NEGATION_PATTERN =
-  /\b(?:janganlah|jangan|dilarang|dihindari|hindari|tanpa|bukan|tidak\s+boleh|tak\s+boleh|tidak\s+perlu|tidak\s+disarankan|tidak\s+dianjurkan|(?:gak|ga|tdk|nggak)\s+boleh)\b/i
+  /\b(?:janganlah|jangan|jgn|dilarang|dihindari|menghindari|hindari|tanpa|bukan|hentikan|stop|pantang|(?:tidak|tak|tdk|gak|ga|nggak)\s+(?:boleh|perlu|dianjurkan|disarankan|usah|diminum|baik|bisa|aman|sebelum|sesudah|saat|pada|di|ketika|waktu))\b/i
 const ZH_CLAUSE_CONTRAST_RESET_PATTERN =
-  /^\s*(?:但(?:是)?|不過|然而|請|改為|改在|改成|應該|應|建議|宜|可於|可以)/
+  /^\s*(?:但(?:是)?|不過|然而|而是|請|改(?:為|在|成|於|用|吃|服|早|中|晚|飯|餐|睡)|應該|應|建議|宜|可於|可以)/
 const ID_CLAUSE_CONTRAST_RESET_PATTERN =
   /^\s*(?:tetapi|tapi|melainkan|namun|akan\s+tetapi|sebaiknya|seharusnya|dianjurkan|harus|boleh|silakan)\b/i
+
+// 保守判斷 ASCII 句點是否為真實句界，避免 s.d.／tab.／No.／p.m.／1.／... 提前切斷否定作用域。
+const isSentenceBoundaryDot = (segment: string, dotIndex: number): boolean => {
+  const prev = segment[dotIndex - 1]
+  const next = segment[dotIndex + 1]
+  if (prev === "." || next === ".") return false
+  if (next !== undefined && /\d/.test(next)) return false
+  if (prev !== undefined && /\d/.test(prev)) return false
+
+  let wordStart = dotIndex
+  while (wordStart > 0) {
+    const ch = segment[wordStart - 1]
+    if (ch === undefined || !/[A-Za-z]/.test(ch)) break
+    wordStart -= 1
+  }
+  const prevWord = segment.slice(wordStart, dotIndex)
+  // 單字母（如 s.d.、a.m.、p.m.）與已知醫療／印尼文縮寫一律不切句。
+  if (prevWord.length === 1) return false
+  if (prevWord.length > 1 && TIMING_ABBREVIATION_TOKENS.has(prevWord.toLowerCase())) return false
+
+  // 以索引往前掃描維持 O(N)，僅在行尾、漢字（支援中印混排無空白）或空白＋大寫字母／漢字處切句。
+  if (next === undefined) return true
+  if (/[\u4e00-\u9fff]/.test(next)) return true
+  if (!/\s/.test(next)) return false
+  let cursor = dotIndex + 1
+  while (cursor < segment.length) {
+    const ch = segment[cursor]
+    if (ch === undefined || !/\s/.test(ch)) break
+    cursor += 1
+  }
+  const afterSpaces = segment[cursor]
+  if (afterSpaces === undefined) return true
+  return /[A-Z\u4e00-\u9fff]/.test(afterSpaces)
+}
+
+const splitTimingSentences = (text: string): string[] => {
+  const sentences: string[] = []
+  for (const segment of text.split(TIMING_HARD_SENTENCE_SPLIT_PATTERN)) {
+    if (!segment) continue
+    let start = 0
+    for (let i = 0; i < segment.length; i += 1) {
+      if (segment[i] !== "." || !isSentenceBoundaryDot(segment, i)) continue
+      const piece = segment.slice(start, i)
+      if (piece) sentences.push(piece)
+      start = i + 1
+    }
+    const tail = segment.slice(start)
+    if (tail) sentences.push(tail)
+  }
+  return sentences
+}
 
 interface TimingRule {
   label: string
@@ -866,7 +943,7 @@ const scanTimingMatches = (
   const matcher = new RegExp(pattern.source, pattern.flags)
   let matched = false
   let negated = false
-  for (const sentence of text.split(TIMING_SENTENCE_SPLIT_PATTERN)) {
+  for (const sentence of splitTimingSentences(text)) {
     if (!sentence) continue
     let negatedInSentence = false
     for (const subClause of sentence.split(TIMING_SUBCLAUSE_SPLIT_PATTERN)) {
@@ -930,7 +1007,10 @@ export const extractMedicationHighlights = (
   }
 
   const timingTags: string[] = []
-  const hasFullDay = matchedLabels.has("早中晚 / Pagi・Siang・Malam")
+  // 必須確認「早中晚」本身未被子時段否定抑制，否則會把合法的「早晚」標籤一併誤藏。
+  const hasFullDay =
+    matchedLabels.has("早中晚 / Pagi・Siang・Malam") &&
+    !negatedLabels.has("早中晚 / Pagi・Siang・Malam")
   for (const rule of TIMING_RULES) {
     if (negatedLabels.has(rule.label) || !matchedLabels.has(rule.label)) continue
     // 已命中「早中晚」時省略同義的「三餐」與子集合「早晚」，避免版面重複擁擠。
