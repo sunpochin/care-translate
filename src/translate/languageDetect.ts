@@ -65,6 +65,7 @@ const NEUTRAL_CLINICAL_OR_UNIT_TOKENS = new Set([
   "ecg",
   "ekg",
   "xray",
+  "x-ray",
   "icu",
   "er",
   "opd",
@@ -95,30 +96,169 @@ const NEUTRAL_CLINICAL_OR_UNIT_TOKENS = new Set([
   "line"
 ])
 
+// 常見印尼文虛詞、代名詞、時間與照護高頻字：用於區分真正的印尼文混寫句子（包含首字大寫標題式輸入）
+// 與「中文醫囑裡的小寫英文藥名」（如「吃 panadol extra 500 mg tid pc」）。
+const INDONESIAN_PROSE_CUES = new Set([
+  "ada",
+  "akan",
+  "aku",
+  "anak",
+  "anak-anak",
+  "apa",
+  "apakah",
+  "atau",
+  "baik",
+  "bapak",
+  "baru",
+  "batuk",
+  "bawah",
+  "belum",
+  "bengkak",
+  "berapa",
+  "beri",
+  "besok",
+  "bilang",
+  "bisa",
+  "boleh",
+  "buat",
+  "dan",
+  "darah",
+  "dari",
+  "demam",
+  "dengan",
+  "di",
+  "dia",
+  "diare",
+  "dokter",
+  "dulu",
+  "ganti",
+  "gatal",
+  "gula",
+  "habis",
+  "hari",
+  "harus",
+  "hati-hati",
+  "ibu",
+  "ini",
+  "itu",
+  "jalan",
+  "jangan",
+  "juga",
+  "kakek",
+  "kalau",
+  "kami",
+  "kamu",
+  "kapan",
+  "karena",
+  "kasih",
+  "ke",
+  "kemarin",
+  "kenapa",
+  "kita",
+  "kurang",
+  "lagi",
+  "lebih",
+  "lemas",
+  "lihat",
+  "lupa",
+  "makan",
+  "malam",
+  "mandi",
+  "masih",
+  "mau",
+  "mereka",
+  "minum",
+  "mual",
+  "muntah",
+  "nanti",
+  "nenek",
+  "nggak",
+  "nyeri",
+  "obat",
+  "orang",
+  "pagi",
+  "pakai",
+  "pelan-pelan",
+  "perlu",
+  "pilek",
+  "popok",
+  "pulang",
+  "punya",
+  "pusing",
+  "rumah",
+  "saja",
+  "sakit",
+  "sama",
+  "saya",
+  "sehat",
+  "sekarang",
+  "selamat",
+  "selesai",
+  "siang",
+  "sini",
+  "sore",
+  "sudah",
+  "suhu",
+  "tadi",
+  "tanya",
+  "tapi",
+  "telah",
+  "tensi",
+  "terima",
+  "terus",
+  "tetapi",
+  "tidak",
+  "tidur",
+  "tolong",
+  "untuk",
+  "ya",
+  "yang"
+])
+
+const isLowercaseWord = (word: string): boolean => /^[a-z]{2,}(?:-[a-z]{2,})*$/.test(word)
+const isTitleCaseWord = (word: string): boolean => /^[A-Z][a-z]+(?:-[a-z]{2,})*$/.test(word)
+
 const countIndonesianEvidenceWords = (withoutUrls: string): number => {
   const tokens = withoutUrls.match(LATIN_TOKEN_PATTERN) ?? []
-  // 排除含數字或連字號的代碼（如 SpO2、HbA1c、500mg、B12、X-ray）以及醫療單位／給藥頻次縮寫。
+  // 排除含數字或單字母連字號代碼（如 SpO2、HbA1c、500mg、B12、X-ray）與醫療單位／給藥頻次縮寫，
+  // 同時保留至少兩字母組成的印尼文疊詞（如 Hati-hati、pelan-pelan、anak-anak）。
   const candidateWords = tokens.filter(
     (token) =>
-      /^[a-zA-Z]+$/.test(token) && !NEUTRAL_CLINICAL_OR_UNIT_TOKENS.has(token.toLowerCase())
+      /^[a-zA-Z]{2,}(?:-[a-zA-Z]{2,})*$/.test(token) &&
+      !NEUTRAL_CLINICAL_OR_UNIT_TOKENS.has(token.toLowerCase())
   )
   if (candidateWords.length === 0) return 0
 
-  const lowercaseWords = candidateWords.filter((word) => /^[a-z]+$/.test(word))
+  const cueCount = candidateWords.filter((word) =>
+    INDONESIAN_PROSE_CUES.has(word.toLowerCase())
+  ).length
+  const lowercaseWords = candidateWords.filter(isLowercaseWord)
+
   if (lowercaseWords.length > 0) {
-    // 只計入小寫一般單字，外加最多一個句首首字大寫單字（如「Nenek sudah minum obat 普拿疼 tadi pagi」的 Nenek）；
-    // 句中大寫開頭的英文藥名與人名（如 Aspirin、Panadol Extra）不計入印尼文單字數。
+    // 沒有任何印尼文常用詞作為語境證據時，小寫英文藥名（如「吃 panadol extra 500 mg tid pc」）不計入印尼文。
+    if (cueCount === 0) return 0
     const startsWithCapitalizedWord =
       /^[A-Z][a-z]+/.test(withoutUrls) &&
       candidateWords[0] !== undefined &&
-      /^[A-Z][a-z]+$/.test(candidateWords[0])
-    return lowercaseWords.length + (startsWithCapitalizedWord ? 1 : 0)
+      isTitleCaseWord(candidateWords[0])
+    const titleCaseEvidenceCount = candidateWords.filter(
+      (word, index) =>
+        isTitleCaseWord(word) &&
+        ((index === 0 && startsWithCapitalizedWord) ||
+          INDONESIAN_PROSE_CUES.has(word.toLowerCase()))
+    ).length
+    return lowercaseWords.length + titleCaseEvidenceCount
   }
 
-  // 整句沒有任何小寫開頭單字時：
-  // - 若全是專有名詞／英文藥名或縮寫（如「停用 Aspirin 100 mg QD」「吃 Panadol Extra 500 mg」），不當成印尼文句子；
-  // - 但若看護整句開大寫輸入（如「NENEK SUDAH MINUM OBAT 普拿疼 TADI PAGI」），單字數明顯多時仍保留判斷能力。
-  const allCapsWords = candidateWords.filter((word) => /^[A-Z]{2,}$/.test(word))
+  // 整句沒有小寫開頭單字時（如「Nenek Sudah Minum Obat 普拿疼 Tadi Pagi」整句首字大寫輸入），
+  // 僅計入命中印尼文常用詞的單字，避免「吃 Panadol Extra 500 mg tid pc」被誤判為印尼文句子。
+  const titleCaseCueCount = candidateWords.filter(
+    (word) => isTitleCaseWord(word) && INDONESIAN_PROSE_CUES.has(word.toLowerCase())
+  ).length
+  if (titleCaseCueCount > 0) return titleCaseCueCount
+
+  // 若看護整句開全大寫輸入（如「NENEK SUDAH MINUM OBAT 普拿疼 TADI PAGI」），單字數明顯多時仍保留判斷能力。
+  const allCapsWords = candidateWords.filter((word) => /^[A-Z]{2,}(?:-[A-Z]{2,})*$/.test(word))
   if (allCapsWords.length === candidateWords.length && allCapsWords.length >= 4) {
     return allCapsWords.length
   }

@@ -148,16 +148,16 @@ const DOSE_UNIT_HEAD_CHARS = "顆粒錠片包袋匙湯茶滴瓶罐支管盒排�
 // 避免「每日一次半毫升」「每十二小時半毫升」「一顆半小時後吃」把頻率/劑量與後續半單位黏成 1.5 倍以上。
 const MULTI_CHAR_DOSE_OR_TIME_UNITS = "毫克|公克|毫升|微克|湯匙|茶匙|小時|鐘頭|分鐘|禮拜|星期"
 const SINGLE_CHAR_DOSE_OR_TIME_UNITS = `${DOSE_UNIT_HEAD_CHARS}克天日週周月年`
-const ASCII_DOSE_UNITS = "(?:[mM][lLgG]|[mM][cC][gG]|[cC][cC]|[iI][uU])(?![a-zA-Z])"
+const ASCII_DOSE_UNITS = "(?:[mM][lLgG]|[mM][cC][gG]|[cC][cC]|[iI][uU]|[gGlL])(?![a-zA-Z])"
+const HALF_FOLLOW_UNITS = `(?:${MULTI_CHAR_DOSE_OR_TIME_UNITS}|[${SINGLE_CHAR_DOSE_OR_TIME_UNITS}]|${ASCII_DOSE_UNITS})`
 const CHINESE_UNIT_PLUS_HALF_PATTERN = new RegExp(
-  `([${CHINESE_NUMERAL_CHARS}]+)(?:個半|(?:${MULTI_CHAR_DOSE_OR_TIME_UNITS}|[${DOSE_UNIT_HEAD_CHARS}天日週周月年歲岁度點点克次倍])半(?!(?:${MULTI_CHAR_DOSE_OR_TIME_UNITS}|[${SINGLE_CHAR_DOSE_OR_TIME_UNITS}]|${ASCII_DOSE_UNITS})))`,
+  `([${CHINESE_NUMERAL_CHARS}]+)(?:個半|(?:${MULTI_CHAR_DOSE_OR_TIME_UNITS}|[${DOSE_UNIT_HEAD_CHARS}天日週周月年歲岁度點点克次倍])半(?!\\s*${HALF_FOLLOW_UNITS}))`,
   "g"
 )
 const CHINESE_DIRECT_HALF_PATTERN = new RegExp(`([${CHINESE_NUMERAL_CHARS}]+)半`, "g")
-const STANDALONE_HALF_UNIT_PATTERN = new RegExp(
-  `半(?:${MULTI_CHAR_DOSE_OR_TIME_UNITS}|[${SINGLE_CHAR_DOSE_OR_TIME_UNITS}]|${ASCII_DOSE_UNITS})`,
-  "g"
-)
+// 照片 OCR 常在「半」和後面的單位之間留下空白或換行（如「每日一次半\n毫升」「每日一次半 mg」），
+// 因此負向預查與獨立「半＋單位」規則必須一致允許中間出現空白字元。
+const STANDALONE_HALF_UNIT_PATTERN = new RegExp(`半\\s*${HALF_FOLLOW_UNITS}`, "g")
 
 const parseChineseNumeral = (raw: string): number | null => {
   const chars = [...raw]

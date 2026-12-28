@@ -325,6 +325,9 @@ describe("photoGuard（Issue #72）", () => {
       { raw: "每十二小時半毫升", trans: "Minum 12.5 ml tiap 12 jam", sum: "每 12 小時 12.5 毫升" },
       { raw: "每日一次半ml", trans: "Minum 1.5 ml sehari", sum: "每日 1.5 ml" },
       { raw: "每日一次半mg", trans: "Minum 1.5 mg sehari", sum: "每日 1.5 mg" },
+      { raw: "每日一次半 mg", trans: "Minum 1.5 mg sehari", sum: "每日 1.5 mg" },
+      { raw: "每日一次半\n毫升", trans: "Minum 1.5 ml sehari", sum: "每日 1.5 毫升" },
+      { raw: "每日一次半g", trans: "Minum 1.5 g sehari", sum: "每日 1.5 g" },
       { raw: "每日一次半cc", trans: "Minum 1.5 cc sehari", sum: "每日 1.5 cc" },
       { raw: "一次半克", trans: "Minum 1.5 g sekali", sum: "一次 1.5 克" },
       { raw: "每次一顆半小時後吃", trans: "Minum 1.5 tablet", sum: "每次 1.5 顆" },
@@ -355,6 +358,9 @@ describe("photoGuard（Issue #72）", () => {
     const validCases = [
       buildText("每日一次半毫升", "1 kali sehari, 0.5 ml", "每日 1 次 0.5 毫升", "無"),
       buildText("每日一次半ml", "1 kali sehari, 0.5 ml", "每日 1 次 0.5 ml", "無"),
+      buildText("每日一次半 mg", "1 kali sehari, 0.5 mg", "每日 1 次 0.5 mg", "無"),
+      buildText("每日一次半\n毫升", "1 kali sehari, 0.5 ml", "每日 1 次 0.5 毫升", "無"),
+      buildText("每日一次半g", "1 kali sehari, 0.5 g", "每日 1 次 0.5 g", "無"),
       buildText("每次一顆半小時後吃", "1 tablet, 0.5 jam", "每次 1 顆，0.5 小時後吃", "無"),
       buildText(
         "每次一顆半天後再吃",

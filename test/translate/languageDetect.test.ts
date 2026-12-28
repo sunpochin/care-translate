@@ -38,8 +38,14 @@ describe("detectLanguageMode", () => {
     expect(detectLanguageMode("請量 BP、HR、SpO2")).toBe("zh")
     expect(detectLanguageMode("停用 Aspirin 100 mg QD")).toBe("zh")
     expect(detectLanguageMode("吃 Panadol Extra 500 mg tid pc")).toBe("zh")
+    expect(detectLanguageMode("吃 panadol extra 500 mg tid pc")).toBe("zh")
+    expect(detectLanguageMode("安排 X-ray 檢查")).toBe("zh")
     expect(detectLanguageMode("BP 120/80")).toBe("id")
     expect(detectLanguageMode("NENEK SUDAH MINUM OBAT 普拿疼 TADI PAGI")).toBe("id")
+    expect(detectLanguageMode("Nenek Sudah Minum Obat 普拿疼 Tadi Pagi")).toBe("id")
+    expect(detectLanguageMode("Hati-hati, pelan-pelan, anak-anak sudah minum obat 普拿疼")).toBe(
+      "id"
+    )
   })
 
   it("returns unknown for empty input", () => {
