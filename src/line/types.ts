@@ -13,6 +13,8 @@ export interface LineMessageEvent {
   replyToken: string
   // LINE 對同一次事件重送時會帶同一個 webhookEventId，是扣量冪等鍵的來源。
   webhookEventId?: string
+  // LINE 重送時為 true；只拿來在 log 區分「重送被擋」與「未標記的重複」，去重本身只看 webhookEventId。
+  deliveryContext?: { isRedelivery?: boolean }
   source: {
     type: string
     userId?: string
@@ -40,6 +42,7 @@ export interface ParsedMessageSource {
 export interface ParsedTextEvent {
   replyToken: string
   eventId?: string
+  isRedelivery?: boolean
   messageId: string
   userId?: string
   groupId?: string
@@ -49,6 +52,7 @@ export interface ParsedTextEvent {
 export interface ParsedAudioEvent {
   replyToken: string
   eventId?: string
+  isRedelivery?: boolean
   userId?: string
   groupId?: string
   messageId: string
@@ -58,6 +62,7 @@ export interface ParsedAudioEvent {
 export interface ParsedImageEvent {
   replyToken: string
   eventId?: string
+  isRedelivery?: boolean
   userId?: string
   groupId?: string
   messageId: string
