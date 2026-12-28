@@ -13,6 +13,7 @@
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\" \"scripts/**/*.ts\"",
     "format:check": "prettier --check \"src/**/*.ts\" \"test/**/*.ts\" \"scripts/**/*.ts\"",
     "verify:audio": "tsx scripts/verify-audio.ts",
+    "verify:photo": "tsx scripts/verify-photo.ts",
     "benchmark:translation": "tsx scripts/benchmark-translation.ts"
   },
   "dependencies": {
