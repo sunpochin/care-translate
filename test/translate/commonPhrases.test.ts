@@ -104,9 +104,28 @@ describe("translateCommonPhrase", () => {
     expect(translateCommonPhrase("剛到家")).toBe("Baru sampai di rumah. (Lokal)")
     expect(translateCommonPhrase("麻煩開門")).toBe("Tolong bukakan pintu. (Lokal)")
     expect(translateCommonPhrase("sebentar lagi ke rumah sakit")).toBe("等等去醫院。 (本地)")
-    expect(translateCommonPhrase("sudah sampai rs")).toBe("已經到醫院了。 (本地)")
+    expect(translateCommonPhrase("sudah sampai rs")).toBe("已經到醫院了嗎？ (本地)")
+    expect(translateCommonPhrase("sudah sampai rumah sakit")).toBe("已經到醫院了嗎？ (本地)")
+    expect(translateCommonPhrase("sudah selesai periksa")).toBe("看完醫生了嗎？ (本地)")
+    expect(translateCommonPhrase("sudah sampai rumah")).toBe("已經到家了嗎？ (本地)")
     expect(translateCommonPhrase("baru sampai rumah")).toBe("剛到家。 (本地)")
     expect(translateCommonPhrase("tolong buka pintu")).toBe("麻煩開門。 (本地)")
+  })
+
+  // 保護照護語意：明確句號／驚嘆號結尾不得誤命中無疑問詞的 `sudah + 動詞?` 詞條；刪節號亦退回 LLM
+  it("falls back to LLM when statement punctuation or ellipsis targets bare sudah questions", () => {
+    expect(translateCommonPhrase("Sudah minum obat.")).toBeNull()
+    expect(translateCommonPhrase("Sudah ukur tekanan darah.")).toBeNull()
+    expect(translateCommonPhrase("Sudah ukur suhu.")).toBeNull()
+    expect(translateCommonPhrase("Sudah makan.")).toBeNull()
+    expect(translateCommonPhrase("Sudah ganti popok!")).toBeNull()
+    expect(translateCommonPhrase("Sudah sampai rs.")).toBeNull()
+    expect(translateCommonPhrase("Sudah sampai rumah.")).toBeNull()
+    expect(translateCommonPhrase("已經吃藥了...")).toBeNull()
+    expect(translateCommonPhrase("還沒到家。。。")).toBeNull()
+    expect(translateCommonPhrase("已經吃藥了…")).toBeNull()
+    // 含明確疑問詞（嗎）的問句不受句號誤擋
+    expect(translateCommonPhrase("已經吃藥了嗎")).toBe("Sudah minum obat? (Lokal)")
   })
 
   // 保護照護語意：句尾明確帶問號時，絕不得誤命中陳述／祈使短句，以免把「已經吃藥了？」翻成「已經吃藥了。」
@@ -116,8 +135,6 @@ describe("translateCommonPhrase", () => {
     expect(translateCommonPhrase("已經吃藥了？！")).toBeNull()
     expect(translateCommonPhrase("已經到醫院了？")).toBeNull()
     expect(translateCommonPhrase("剛到家?")).toBeNull()
-    expect(translateCommonPhrase("sudah sampai rumah sakit?")).toBeNull()
-    expect(translateCommonPhrase("sudah sampai rumah?")).toBeNull()
     expect(translateCommonPhrase("belum minum obat?")).toBeNull()
     expect(translateCommonPhrase("好的？")).toBeNull()
   })

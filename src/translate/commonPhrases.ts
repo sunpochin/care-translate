@@ -15,6 +15,10 @@ export interface CommonPhrase {
 
 const TRAILING_PUNCTUATION = /[\s\u3000?.。，,！!？]+$/
 const TRAILING_QUESTION = /[?？][\s\u3000?.。，,！!？]*$/
+// 明確陳述／驚嘆／刪節號結尾（用於避免把「Sudah minum obat.」等肯定句誤命中省略問號的問句詞條）。
+const TRAILING_STATEMENT_OR_ELLIPSIS = /(?:\.{2,}|。{2,}|…|[.。！!])[\s\u3000]*$/
+const HAS_EXPLICIT_QUESTION_PARTICLE =
+  /(?:[嗎呢]|\bapakah\b|\bkapan\b|\bdi mana\b|\bbagaimana\b|\bberapa\b|\bsiapa\b|\bapa\b)/i
 
 export const normalizePhrase = (text: string): string => {
   // 為了提高快取命中率，我們需要同時處理全半形空白以及移去句尾的標點符號，因為照顧者輸入時常會省略或多加標點符號。
@@ -831,20 +835,20 @@ export const COMMON_PHRASES: readonly CommonPhrase[] = [
   {
     category: "outing_hospital",
     mode: "id",
-    source: "sudah sampai rumah sakit",
-    translation: "已經到醫院了。"
+    source: "sudah sampai rumah sakit?",
+    translation: "已經到醫院了嗎？"
   },
   {
     category: "outing_hospital",
     mode: "id",
-    source: "sudah sampai di rumah sakit",
-    translation: "已經到醫院了。"
+    source: "sudah sampai di rumah sakit?",
+    translation: "已經到醫院了嗎？"
   },
   {
     category: "outing_hospital",
     mode: "id",
-    source: "sudah sampai rs",
-    translation: "已經到醫院了。"
+    source: "sudah sampai rs?",
+    translation: "已經到醫院了嗎？"
   },
   {
     category: "outing_hospital",
@@ -861,14 +865,14 @@ export const COMMON_PHRASES: readonly CommonPhrase[] = [
   {
     category: "outing_hospital",
     mode: "id",
-    source: "sudah selesai periksa",
-    translation: "看完醫生了。"
+    source: "sudah selesai periksa?",
+    translation: "看完醫生了嗎？"
   },
   {
     category: "outing_hospital",
     mode: "id",
-    source: "sudah selesai periksa dokter",
-    translation: "看完醫生了。"
+    source: "sudah selesai periksa dokter?",
+    translation: "看完醫生了嗎？"
   },
   {
     category: "outing_hospital",
@@ -915,20 +919,20 @@ export const COMMON_PHRASES: readonly CommonPhrase[] = [
   {
     category: "outing_hospital",
     mode: "id",
-    source: "sudah sampai rumah",
-    translation: "已經到家了。"
+    source: "sudah sampai rumah?",
+    translation: "已經到家了嗎？"
   },
   {
     category: "outing_hospital",
     mode: "id",
-    source: "sudah sampai di rumah",
-    translation: "已經到家了。"
+    source: "sudah sampai di rumah?",
+    translation: "已經到家了嗎？"
   },
   {
     category: "outing_hospital",
     mode: "id",
-    source: "sudah sampai",
-    translation: "已經到了。"
+    source: "sudah sampai?",
+    translation: "已經到了嗎？"
   },
   {
     category: "outing_hospital",
@@ -990,6 +994,19 @@ export const translateCommonPhrase = (text: string): string | null => {
   // 不得命中非問句的陳述／祈使短句，避免把確認問句誤翻成肯定事實；這類句子退回 LLM 翻譯。
   // 無問號時仍允許命中問句詞條（如既有的 `sudah minum obat` -> `已經吃藥了嗎？`），維持對省略問號口語的相容。
   if (hasTrailingQuestion(text) && !hasTrailingQuestion(phrase.source)) {
+    return null
+  }
+  // 句尾若明確帶句號／驚嘆號／刪節號（例如語音轉文字回傳的「Sudah minum obat.」或「已經吃藥了...」），
+  // 絕不命中無疑問詞的問句詞條（如省略問號的 `sudah + 動詞?`），避免把肯定陳述誤翻成問句；
+  // 帶有刪節號時也退回 LLM，保留猶豫或未說完的語氣脈絡。
+  if (/(?:\.{2,}|。{2,}|…)/.test(text)) {
+    return null
+  }
+  if (
+    hasTrailingQuestion(phrase.source) &&
+    TRAILING_STATEMENT_OR_ELLIPSIS.test(text) &&
+    !HAS_EXPLICIT_QUESTION_PARTICLE.test(phrase.source)
+  ) {
     return null
   }
 
