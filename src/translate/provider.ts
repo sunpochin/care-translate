@@ -5,13 +5,20 @@
 
 import type { Env } from "../config/env"
 import type { LanguageMode } from "./languageDetect"
+import type { ShortContextEntry } from "./shortContext"
 
 // 任務 = 使用者送來的訊息種類，同時是「選路鍵」與「計費鍵」。
 // 刻意與 metering 的 MeteredMessageType 同名同值，避免兩套名字還要對照表。
 export type TranslationTask = "text" | "audio" | "photo"
 
 // provider id 會寫進 usage_events.provider 欄位與 log；改名等於改帳本語意，請當成穩定識別碼。
-export type TranslationProviderId = "gemini" | "openai"
+// google_translate 目前僅供基準對照（caregiverTone: false、未進入正式 TASK_PROVIDER_ORDER）。
+export type TranslationProviderId = "gemini" | "openai" | "google_translate"
+
+// 408 與 500/502/504/520/522/524 多屬上游逾時或暫時性錯誤，集中定義於此避免各 client 口徑漂移。
+// 註：熔斷器仍只對 timeout／rate_limit／service_unavailable（503）跳脫；transient_http 保留給金絲雀將
+// 500/502/504/520/522/524 視作暫時性故障而不誤判為永久設定錯誤。
+const TRANSIENT_HTTP_STATUSES: ReadonlySet<number> = new Set([500, 502, 504, 520, 522, 524])
 
 export interface InlineMedia {
   mimeType: string
@@ -24,6 +31,8 @@ export interface TextTranslationRequest {
   text: string
   // 只進 usage log 的標籤（text／audio_translation），不含訊息內容。
   logLabel: string
+  // 可選的極短窗對話上下文；僅在 SHORT_CONTEXT_ENABLED 開啟且為聊天文字時帶入，預設省略。
+  context?: readonly ShortContextEntry[]
 }
 
 export interface AudioTranscriptionRequest {
@@ -55,6 +64,41 @@ export interface ProviderCapabilities {
   caregiverTone: boolean
 }
 
+// 失敗原因只用固定枚舉標籤，不含原始訊息或外部錯誤細節，供熔斷器與金絲雀判斷及安全 log 使用。
+export type ProviderFailureKind =
+  | "timeout"
+  | "rate_limit"
+  | "service_unavailable"
+  | "transient_http"
+  | "api_error"
+  | "fetch_error"
+  | "truncated"
+  | "empty"
+  | "not_configured"
+  | "circuit_open"
+  | "thrown"
+
+export interface ProviderFailure {
+  providerId: TranslationProviderId
+  kind?: ProviderFailureKind
+}
+
+export interface ProviderCallOptions {
+  // 維持 adapter 回傳 string | null 不破壞既有契約，改由 per-call callback 把失敗原因帶回 router，
+  // 避免多個併發請求共用模組層級變數而互相污染失敗分類。
+  onFailure?: (kind: ProviderFailureKind) => void
+}
+
+export const classifyHttpFailureStatus = (status: number | undefined): ProviderFailureKind => {
+  // status 缺漏（例如簡化 mock）時視同暫時性 HTTP 錯誤，避免誤判成設定失效而立即推播告警。
+  if (status === undefined || !Number.isFinite(status)) return "transient_http"
+  if (status === 408) return "timeout"
+  if (status === 429) return "rate_limit"
+  if (status === 503) return "service_unavailable"
+  if (TRANSIENT_HTTP_STATUSES.has(status)) return "transient_http"
+  return "api_error"
+}
+
 export interface TranslationProvider {
   readonly id: TranslationProviderId
   readonly capabilities: ProviderCapabilities
@@ -63,9 +107,21 @@ export interface TranslationProvider {
   isConfigured(env: Env): boolean
   // 三個操作都遵守「失敗一律回 null、不 throw」：router 靠 null 做 fallback，webhook 靠 null 決定不扣量。
   // 用 optional method 表達「這家不支援這個操作」，不要用會 throw 的 stub 假裝支援。
-  translateText?(request: TextTranslationRequest, env: Env): Promise<string | null>
-  transcribeAudio?(request: AudioTranscriptionRequest, env: Env): Promise<string | null>
-  recognizePhoto?(request: PhotoRecognitionRequest, env: Env): Promise<string | null>
+  translateText?(
+    request: TextTranslationRequest,
+    env: Env,
+    options?: ProviderCallOptions
+  ): Promise<string | null>
+  transcribeAudio?(
+    request: AudioTranscriptionRequest,
+    env: Env,
+    options?: ProviderCallOptions
+  ): Promise<string | null>
+  recognizePhoto?(
+    request: PhotoRecognitionRequest,
+    env: Env,
+    options?: ProviderCallOptions
+  ): Promise<string | null>
 }
 
 // 成功時一定帶 providerId，失敗時一定沒有：呼叫端要先確認 ok 才拿得到可扣量的 provider，

@@ -328,17 +328,33 @@ describe("buildPhotoRecognitionFlexMessage", () => {
     ).toBeNull()
   })
 
-  it("摘要超長且含 emoji 時，altText 應安全截斷在 400 code points 以內不切壞 surrogate pair", () => {
+  it("摘要超長且含 emoji 時，altText 應安全截斷在 UTF-16 length <= 400 且不切壞 surrogate pair", () => {
     const summary = "💊".repeat(500)
     const text = buildStructuredText("藥品說明", "Info obat", summary, "無")
 
     const result = buildPhotoRecognitionFlexMessage({ rawText: text, guardedText: text })
     expect(result).not.toBeNull()
-    expect([...result!.altText].length).toBeLessThanOrEqual(PHOTO_FLEX_MAX_ALT_TEXT_LENGTH)
+    expect(result!.altText.length).toBeLessThanOrEqual(PHOTO_FLEX_MAX_ALT_TEXT_LENGTH)
     expect(result!.altText.endsWith("…")).toBe(true)
     // 不應留下孤立的高／低 surrogate。
     expect(
       /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(result!.altText)
     ).toBe(false)
+  })
+
+  it("辨識原文前有非空白 preamble 時應回傳 null 退回純文字，空白前導仍可組裝 Flex 卡片", () => {
+    const structured = buildStructuredText("血壓藥 5mg", "Obat tekanan darah 5mg", "血壓藥", "無")
+    const withPreamble = `重要前置警語：請先確認患者過敏史\n\n${structured}`
+    expect(
+      buildPhotoRecognitionFlexMessage({ rawText: withPreamble, guardedText: withPreamble })
+    ).toBeNull()
+
+    const withWhitespaceOnly = `\n  ${structured}`
+    expect(
+      buildPhotoRecognitionFlexMessage({
+        rawText: withWhitespaceOnly,
+        guardedText: withWhitespaceOnly
+      })
+    ).not.toBeNull()
   })
 })

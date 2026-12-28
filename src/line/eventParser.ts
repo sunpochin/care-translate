@@ -25,6 +25,8 @@ const extractGroupId = (source: { groupId?: string; roomId?: string }): string |
   return source.groupId ?? source.roomId
 }
 
+// isRedelivery 只在 LINE 標記為重送時才帶上，維持一般事件的形狀不變，下游與既有測試不必跟著改；
+// 它只供去重 log 分類用，真正的去重鍵是 eventId（webhookEventId），見 src/webhook/eventDedupe.ts。
 export const parseTextEvents = (body: LineWebhookBody): ParsedTextEvent[] => {
   return body.events
     .filter((event) => isMessageEventOfType(event, "text"))
@@ -32,6 +34,7 @@ export const parseTextEvents = (body: LineWebhookBody): ParsedTextEvent[] => {
       const messageEvent = event as {
         replyToken: string
         webhookEventId?: string
+        deliveryContext?: { isRedelivery?: boolean }
         source: { userId?: string; groupId?: string; roomId?: string }
         message: { id: string; text: string }
       }
@@ -41,7 +44,8 @@ export const parseTextEvents = (body: LineWebhookBody): ParsedTextEvent[] => {
         userId: messageEvent.source.userId,
         groupId: extractGroupId(messageEvent.source),
         text: messageEvent.message.text,
-        ...(messageEvent.webhookEventId ? { eventId: messageEvent.webhookEventId } : {})
+        ...(messageEvent.webhookEventId ? { eventId: messageEvent.webhookEventId } : {}),
+        ...(messageEvent.deliveryContext?.isRedelivery ? { isRedelivery: true } : {})
       }
     })
 }
@@ -53,6 +57,7 @@ export const parseAudioEvents = (body: LineWebhookBody): ParsedAudioEvent[] => {
       const messageEvent = event as {
         replyToken: string
         webhookEventId?: string
+        deliveryContext?: { isRedelivery?: boolean }
         source: { userId?: string; groupId?: string; roomId?: string }
         message: { id: string; duration?: number }
       }
@@ -62,6 +67,7 @@ export const parseAudioEvents = (body: LineWebhookBody): ParsedAudioEvent[] => {
         groupId: extractGroupId(messageEvent.source),
         messageId: messageEvent.message.id,
         ...(messageEvent.webhookEventId ? { eventId: messageEvent.webhookEventId } : {}),
+        ...(messageEvent.deliveryContext?.isRedelivery ? { isRedelivery: true } : {}),
         ...(typeof messageEvent.message.duration === "number"
           ? { durationMs: messageEvent.message.duration }
           : {})
@@ -76,6 +82,7 @@ export const parseImageEvents = (body: LineWebhookBody): ParsedImageEvent[] => {
       const messageEvent = event as {
         replyToken: string
         webhookEventId?: string
+        deliveryContext?: { isRedelivery?: boolean }
         source: { userId?: string; groupId?: string; roomId?: string }
         message: { id: string }
       }
@@ -84,7 +91,8 @@ export const parseImageEvents = (body: LineWebhookBody): ParsedImageEvent[] => {
         userId: messageEvent.source.userId,
         groupId: extractGroupId(messageEvent.source),
         messageId: messageEvent.message.id,
-        ...(messageEvent.webhookEventId ? { eventId: messageEvent.webhookEventId } : {})
+        ...(messageEvent.webhookEventId ? { eventId: messageEvent.webhookEventId } : {}),
+        ...(messageEvent.deliveryContext?.isRedelivery ? { isRedelivery: true } : {})
       }
     })
 }

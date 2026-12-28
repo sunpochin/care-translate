@@ -12,7 +12,7 @@ import { formatReply } from "../translate/formatter"
 import { appendUrgentWarningIfNeeded, containsDangerSignal } from "../translate/safetyGuard"
 import { applyPhotoGuard } from "../translate/photoGuard"
 import { safeLog } from "../privacy/logGuard"
-import { sendAlert } from "../ops/alert"
+import { sendThrottledAlert } from "../ops/alert"
 import { checkQuota, rememberOwnerGroup, quotaRejectionMessage } from "../auth/quota"
 import { estimateUnits, meterUsage } from "../billing/metering"
 import { replyTextWithAlert } from "./replyWithAlert"
@@ -99,7 +99,14 @@ export const readPhotoAndReply = async (
       sent = await replyMessage(replyToken, finalReply, env.LINE_CHANNEL_ACCESS_TOKEN)
     }
     safeLog({ type: "webhook_reply_sent", status: sent ? 200 : 500 })
-    if (!sent) await sendAlert("回覆使用者失敗（照片訊息）", env)
+    // 與 replyWithAlert.ts 共用固定類別節流鍵，避免 LINE 故障期間每則訊息重複推播燒光額度。
+    if (!sent) {
+      await sendThrottledAlert(
+        "reply-failed:回覆使用者失敗（照片訊息）",
+        "回覆使用者失敗（照片訊息）",
+        env
+      )
+    }
   } else {
     if (recognition.ok && guard && guard.failureType !== "missing_section") {
       safeLog({ type: "photo_flex_fallback", detail: "text_fallback" })
@@ -155,6 +162,8 @@ export const processPhotoEvent = async (event: ParsedImageEvent, env: Env): Prom
     await readPhotoAndReply(event.messageId, event.replyToken, env, tenantId)
   } catch {
     safeLog({ type: "process_photo_event_failed" })
-    await sendAlert("照片訊息處理失敗", env)
+    // 走節流：這個 catch 是「每則訊息都可能進來」的路徑，上游一壞（例如 LINE 或 D1 全面失效）每則訊息都會觸發，
+    // 不節流會把 LINE 月推播額度燒光；鍵只用固定類別，不帶任何使用者或訊息資訊。
+    await sendThrottledAlert("webhook-failed:photo", "照片訊息處理失敗", env)
   }
 }

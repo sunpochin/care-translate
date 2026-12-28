@@ -31,17 +31,21 @@ export const geminiProvider: TranslationProvider = {
     audio: { segmentMs: 30_000, unitsPerSegment: 5, maxUnits: 10 }
   },
   isConfigured: (env) => Boolean(env.GEMINI_API_KEY),
-  translateText: (request, env) =>
+  translateText: (request, env, options) =>
     callGemini(
-      buildTranslationPrompt(request.mode, request.text),
+      buildTranslationPrompt(request.mode, request.text, request.context),
       env.GEMINI_API_KEY,
       getTextModel(env),
       undefined,
       // 與 OpenAI 同一套額度規則：Gemini 的 thinking token 同樣跟譯文共用 maxOutputTokens，
       // fallback 若沿用固定值，第一家爆掉時第二家必然一起爆（見 src/translate/provider.ts 的事故註解）。
-      { maxOutputTokens: resolveTextTranslationBudget(request.text), logLabel: request.logLabel }
+      {
+        maxOutputTokens: resolveTextTranslationBudget(request.text),
+        logLabel: request.logLabel,
+        onFailure: options?.onFailure
+      }
     ),
-  transcribeAudio: (request, env) =>
+  transcribeAudio: (request, env, options) =>
     callGemini(
       buildAudioTranscriptionPrompt(),
       env.GEMINI_API_KEY,
@@ -49,10 +53,11 @@ export const geminiProvider: TranslationProvider = {
       request.audio,
       {
         maxOutputTokens: OUTPUT_TOKEN_BUDGET.audioTranscript,
-        logLabel: "audio_transcript"
+        logLabel: "audio_transcript",
+        onFailure: options?.onFailure
       }
     ),
-  recognizePhoto: (request, env) =>
+  recognizePhoto: (request, env, options) =>
     callGemini(
       buildPhotoTranslationPrompt(),
       env.GEMINI_API_KEY,
@@ -60,7 +65,8 @@ export const geminiProvider: TranslationProvider = {
       request.photo,
       {
         maxOutputTokens: OUTPUT_TOKEN_BUDGET.photo,
-        logLabel: "photo"
+        logLabel: "photo",
+        onFailure: options?.onFailure
       }
     )
 }

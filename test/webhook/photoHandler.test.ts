@@ -4,6 +4,7 @@
 
 import { describe, it, expect, vi, afterEach } from "vitest"
 import app from "../../src/index"
+import { URGENT_WARNING } from "../../src/translate/safetyGuard"
 import { TEST_ENV, signBody, createExecutionContext, createMockD1 } from "../helpers/webhook"
 
 const isReplyUrl = (call: unknown[]): boolean =>
@@ -533,6 +534,135 @@ describe("POST /webhook 照片訊息", () => {
     expect(firstMessage.type).toBe("text")
     expect(firstMessage.text).toContain("無法辨識這張照片")
     expect(prepareCalls.some((sql) => sql.includes("usage_events"))).toBe(false)
+  })
+
+  it("falls back to plain text <= 5000 chars and preserves URGENT_WARNING when photo output is oversized with a danger signal", async () => {
+    const photoBytes = new Uint8Array([1, 2, 3])
+    const longBody = `阿公突然暈倒且意識不清 ${"藥".repeat(5200)}`
+    const modelText = [
+      `辨識原文：\n${longBody}`,
+      "印尼文翻譯：\nKakek pingsan tiba-tiba",
+      "中文摘要：\n長篇病歷摘要",
+      "需要確認的地方：\n無"
+    ].join("\n\n")
+    const fetchSpy = vi.fn().mockImplementation((url: string) => {
+      if (url.includes("api-data.line.me")) {
+        return Promise.resolve({
+          ok: true,
+          headers: new Map([["content-type", "image/jpeg"]]),
+          arrayBuffer: async () => photoBytes.buffer
+        })
+      }
+      if (url.includes("generativelanguage.googleapis.com")) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            candidates: [{ content: { parts: [{ text: modelText }] } }]
+          })
+        })
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) })
+    })
+    vi.stubGlobal("fetch", fetchSpy)
+    const { ctx, waitForBackgroundTasks } = createExecutionContext()
+    const { db } = createMockD1()
+
+    const rawBody = JSON.stringify({
+      destination: "x",
+      events: [
+        {
+          type: "message",
+          replyToken: "reply-token-oversize-danger",
+          source: { type: "user", userId: "U1" },
+          message: { type: "image", id: "photo-msg-oversize-danger" }
+        }
+      ]
+    })
+    const signature = await signBody(rawBody)
+
+    await app.request(
+      "/webhook",
+      {
+        method: "POST",
+        headers: { "x-line-signature": signature, "Content-Type": "application/json" },
+        body: rawBody
+      },
+      { ...TEST_ENV, DB: db },
+      ctx
+    )
+    await waitForBackgroundTasks()
+
+    const lineCallArgs = fetchSpy.mock.calls.find(isReplyUrl)
+    const firstMessage = getFirstMessage(parseCallJsonBody(lineCallArgs))
+    expect(firstMessage.type).toBe("text")
+    const replyText = String(firstMessage.text ?? "")
+    expect(replyText.length).toBeLessThanOrEqual(5000)
+    expect(replyText).toContain(URGENT_WARNING)
+  })
+
+  it("falls back to plain text preserving preamble text before 辨識原文：", async () => {
+    const photoBytes = new Uint8Array([1, 2, 3])
+    const modelText = [
+      "前置提醒：此藥袋字跡略淡，請與藥師確認",
+      "辨識原文：\n血壓藥 5mg",
+      "印尼文翻譯：\nObat tekanan darah 5mg",
+      "中文摘要：\n血壓藥 5mg",
+      "需要確認的地方：\n無"
+    ].join("\n\n")
+    const fetchSpy = vi.fn().mockImplementation((url: string) => {
+      if (url.includes("api-data.line.me")) {
+        return Promise.resolve({
+          ok: true,
+          headers: new Map([["content-type", "image/jpeg"]]),
+          arrayBuffer: async () => photoBytes.buffer
+        })
+      }
+      if (url.includes("generativelanguage.googleapis.com")) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            candidates: [{ content: { parts: [{ text: modelText }] } }]
+          })
+        })
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) })
+    })
+    vi.stubGlobal("fetch", fetchSpy)
+    const { ctx, waitForBackgroundTasks } = createExecutionContext()
+    const { db, prepareCalls } = createMockD1()
+
+    const rawBody = JSON.stringify({
+      destination: "x",
+      events: [
+        {
+          type: "message",
+          replyToken: "reply-token-preamble-flex",
+          source: { type: "user", userId: "U1" },
+          message: { type: "image", id: "photo-msg-preamble-flex" }
+        }
+      ]
+    })
+    const signature = await signBody(rawBody)
+
+    await app.request(
+      "/webhook",
+      {
+        method: "POST",
+        headers: { "x-line-signature": signature, "Content-Type": "application/json" },
+        body: rawBody
+      },
+      { ...TEST_ENV, DB: db },
+      ctx
+    )
+    await waitForBackgroundTasks()
+
+    const lineCallArgs = fetchSpy.mock.calls.find(isReplyUrl)
+    const firstMessage = getFirstMessage(parseCallJsonBody(lineCallArgs))
+    expect(firstMessage.type).toBe("text")
+    expect(firstMessage.text).toContain("前置提醒：此藥袋字跡略淡，請與藥師確認")
+    expect(prepareCalls.some((sql) => sql.includes("INSERT OR IGNORE INTO usage_events"))).toBe(
+      true
+    )
   })
 
   it("appends the danger warning for photo messages whose recognized content contains a danger keyword", async () => {

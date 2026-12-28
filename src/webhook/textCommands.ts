@@ -1,7 +1,7 @@
 // 檔案用途：攔截文字訊息中的系統指令（讀取最新圖片、/用量、/加值、/訂閱、/線上付款、/說明、管理者專用 /後台），在不呼叫翻譯模型的情況下直接回覆；付費入口關閉時 /加值、/訂閱 只回價目卡。
 // 所在層：src/webhook，排在文字翻譯流程之前的分派層；真正的照片辨識仍交給 photoHandler。
 // 主要關聯：被 src/webhook/textHandler.ts 呼叫，使用 src/auth/quota.ts、src/db/ledger.ts、src/db/products.ts、src/db/adminStats.ts、
-// src/line/flexMessage.ts 與 src/webhook/photoHandler.ts。
+// src/line/flexMessage.ts 與 src/webhook/photoHandler.ts；/加值 連結的簽章與網域由 src/payment/checkoutLink.ts 產生。
 
 import type { Env } from "../config/env"
 import { isPaymentsEnabled } from "../config/env"
@@ -20,20 +20,32 @@ import { listRecentUsageEvents } from "../db/ledger"
 import { listActiveProducts, type PrepaidProduct } from "../db/products"
 import { replyTextWithAlert, replyFlexWithAlert } from "./replyWithAlert"
 import { readPhotoAndReply } from "./photoHandler"
+import { sendAlert } from "../ops/alert"
+import {
+  buildSignedCheckoutUrl,
+  getCheckoutLinkSecret,
+  getPublicAppOrigin
+} from "../payment/checkoutLink"
 import {
   PHOTO_NOT_FOUND_MESSAGE,
   PHOTO_KV_UNAVAILABLE_MESSAGE,
   PROMO_PAYMENTS_DISABLED_MESSAGE,
-  ADMIN_STATS_UNAVAILABLE_MESSAGE
+  ADMIN_STATS_UNAVAILABLE_MESSAGE,
+  TOP_UP_LINK_UNAVAILABLE_MESSAGE
 } from "./messages"
 
-// 正式與 staging 都應在部署設定明確設定 PUBLIC_APP_ORIGIN（Issue #50）；這裡的常數只是本機
-// `wrangler dev`／測試沒有對應設定檔時的最後防線，公開程式碼不寫死真實網域。
-const DEFAULT_APP_ORIGIN = "https://indo-tw-translate-bot.example.workers.dev"
+// 連結一定要帶簽章（tenantId + 到期時間）：結帳頁只信任 bot 簽過的 tenantId，
+// 否則任何人改網址裡的 tenantId 就能替別戶建 pending 單、佔住對方的月加值上限。
+// 密鑰或 PUBLIC_APP_ORIGIN 缺失／無效時一律回對應錯誤原因，絕不退回成未簽章連結或假網域。
+type CheckoutUrlResult =
+  { ok: true; url: string } | { ok: false; reason: "secret_missing" | "origin_missing" }
 
-const getCheckoutUrl = (tenantId: string, env: Env): string => {
-  const origin = env.PUBLIC_APP_ORIGIN?.trim() || DEFAULT_APP_ORIGIN
-  return `${origin}/payment/checkout?tenantId=${encodeURIComponent(tenantId)}`
+const getCheckoutUrl = async (tenantId: string, env: Env): Promise<CheckoutUrlResult> => {
+  const secret = getCheckoutLinkSecret(env)
+  if (!secret) return { ok: false, reason: "secret_missing" }
+  const origin = getPublicAppOrigin(env)
+  if (!origin) return { ok: false, reason: "origin_missing" }
+  return { ok: true, url: await buildSignedCheckoutUrl(origin, tenantId, secret) }
 }
 
 // 目錄讀取失敗就當作沒有商品：加值卡片本身會顯示雙語的「目前沒有用量包」，不該讓整個指令沒回應。
@@ -198,8 +210,35 @@ export const handleTextCommand = async (
     }
 
     const targetId = tenantId ?? "default"
+    const checkoutResult = await getCheckoutUrl(targetId, env)
+    if (!checkoutResult.ok) {
+      // 付費入口開了卻缺少合法密鑰或 PUBLIC_APP_ORIGIN 是部署設定錯誤：使用者只看到暫時無法使用，
+      // 管理者要收到告警才會發現。刻意不用 buildTopUpFlexContainer(products, null)：那張價目卡寫的是「推廣期免費」。
+      if (checkoutResult.reason === "secret_missing") {
+        safeLog({ type: "payment_checkout_link_secret_missing" })
+        await sendAlert(
+          "PAYMENTS_ENABLED 已開啟但未設定或過短的 CHECKOUT_LINK_SECRET，/加值 無法發出付款連結",
+          env
+        )
+      } else {
+        safeLog({ type: "payment_public_origin_missing" })
+        await sendAlert(
+          "PAYMENTS_ENABLED 已開啟但未設定或無效的 PUBLIC_APP_ORIGIN，/加值 無法發出付款連結",
+          env
+        )
+      }
+      await replyTextWithAlert(
+        event.replyToken,
+        TOP_UP_LINK_UNAVAILABLE_MESSAGE,
+        env,
+        checkoutResult.reason === "secret_missing"
+          ? "回覆使用者失敗（加值連結密鑰未設定）"
+          : "回覆使用者失敗（加值連結網域未設定）"
+      )
+      return true
+    }
     const products = await loadActiveProducts(env)
-    const flex = buildTopUpFlexContainer(products, getCheckoutUrl(targetId, env))
+    const flex = buildTopUpFlexContainer(products, checkoutResult.url)
     await replyFlexWithAlert(
       event.replyToken,
       "加值用量：選擇用量包並前往付款頁面 / Isi ulang kuota: pilih paket dan lanjut ke halaman pembayaran",

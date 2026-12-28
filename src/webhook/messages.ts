@@ -7,6 +7,10 @@ export const AUDIO_UNAVAILABLE_MESSAGE =
   "Maaf, saat ini tidak dapat memproses pesan suara. Silakan gunakan pesan teks.\n抱歉，目前無法處理語音訊息，請改用文字傳送。"
 export const AUDIO_UNRECOGNIZABLE_MESSAGE =
   "Maaf, tidak dapat mengenali isi pesan suara ini. Silakan coba lagi, atau kirim pesan teks.\n抱歉，無法辨識這段語音內容，請再說一次，或改用文字傳送。"
+// 語音逐字稿只有數字（例如「500」「2 x 1」）時的回覆前綴：數字不分語言，直接原樣回覆比交給模型「翻譯」安全，
+// 模型可能自作主張補上單位或改寫數字；以前這種逐字稿被判成 unknown 後直接回「無法辨識」，劑量資訊就默默消失了。
+export const AUDIO_NUMERIC_ONLY_PREFIX =
+  "Pesan suara hanya berisi angka (angka tidak diterjemahkan, harap periksa langsung):\n語音內容只有數字（數字不翻譯，請直接確認）："
 export const AUDIO_TOO_LONG_MESSAGE =
   "Maaf, pesan suara terlalu panjang. Silakan kirim pesan suara di bawah 60 detik, atau kirim pesan teks langsung.\n抱歉，語音訊息太長，請改傳 60 秒以內的語音，或直接用文字傳送。"
 export const PHOTO_UNAVAILABLE_MESSAGE =
@@ -35,6 +39,13 @@ export const PROMO_PAYMENTS_DISABLED_MESSAGE =
 export const ADMIN_STATS_UNAVAILABLE_MESSAGE =
   "Statistik admin tidak dapat dimuat saat ini (database tidak tersedia atau kueri gagal).\n" +
   "後台統計暫時讀不到（資料庫未連線或查詢失敗）。"
+
+// 付費入口已開啟、但加值連結簽章密鑰（CHECKOUT_LINK_SECRET）沒設定時的 /加值 回覆。
+// 這是部署設定錯誤，不是使用者的問題：講「暫時無法使用、沒有扣款」就好，不提密鑰等內部細節；
+// 同時會另外告警給管理者，所以不必叫使用者回報。
+export const TOP_UP_LINK_UNAVAILABLE_MESSAGE =
+  "Fitur isi ulang untuk sementara belum bisa digunakan, silakan coba lagi nanti. Kuota Anda saat ini tidak berubah dan tidak ada uang yang terpotong.\n" +
+  "加值功能目前暫時無法使用，請稍後再試。您現有的額度不受影響，也沒有任何扣款。"
 
 // 「群組開放、私訊關閉」時，陌生人一對一私訊 bot 收到的說明（Issue #115）。
 // 原本這種私訊完全沒有回應，推廣期的新使用者會以為 bot 壞了，就不會再把它拉進群組。

@@ -8,6 +8,7 @@ import type { PrepaidProduct } from "../db/products"
 import { type AdminStats, maskTenantId, tenantKindLabel } from "../db/adminStats"
 import { MONTHLY_TOP_UP_CAP_TWD } from "../billing/topUpCap"
 import {
+  PHOTO_RAW_HEADER,
   extractMedicationHighlights,
   extractPhotoSections,
   isUnclearPhotoResult
@@ -753,11 +754,17 @@ export const buildAdminStatsFlexContainer = (
   }
 }
 
-// 以 Unicode code point 截斷，避免切壞 emoji surrogate pair 造成 LINE API 驗證失敗。
-const truncateByCodePoints = (text: string, maxLength: number): string => {
-  const codePoints = [...text]
-  if (codePoints.length <= maxLength) return text
-  return `${codePoints.slice(0, Math.max(0, maxLength - 1)).join("")}…`
+// 以 UTF-16 code unit 計數（符合 LINE API altText 400 上限），並逐 Unicode code point 累加避免切壞 emoji surrogate pair。
+const truncateByUtf16Length = (text: string, maxLength: number): string => {
+  if (text.length <= maxLength) return text
+  if (maxLength <= 0) return ""
+  const budget = maxLength - 1
+  let result = ""
+  for (const ch of text) {
+    if (result.length + ch.length > budget) break
+    result += ch
+  }
+  return `${result}…`
 }
 
 const isNoConfirmationNeeded = (confirmText: string): boolean => {
@@ -780,11 +787,11 @@ const buildPhotoAltText = (options: {
         : ""
   const base = `${prefix}藥袋／文件辨識結果 / Hasil Baca Obat`
   if (options.numberMismatch) {
-    return truncateByCodePoints(base, PHOTO_FLEX_MAX_ALT_TEXT_LENGTH)
+    return truncateByUtf16Length(base, PHOTO_FLEX_MAX_ALT_TEXT_LENGTH)
   }
   const singleLineSummary = options.summary.replace(/\s+/g, " ").trim()
   const combined = singleLineSummary ? `${base}：${singleLineSummary}` : base
-  return truncateByCodePoints(combined, PHOTO_FLEX_MAX_ALT_TEXT_LENGTH)
+  return truncateByUtf16Length(combined, PHOTO_FLEX_MAX_ALT_TEXT_LENGTH)
 }
 
 const buildPhotoSectionBox = (options: {
@@ -823,6 +830,12 @@ const buildPhotoSectionBox = (options: {
 export const buildPhotoRecognitionFlexMessage = (
   options: BuildPhotoFlexOptions
 ): PhotoFlexMessage | null => {
+  // 僅在 Flex 組裝層擋掉「辨識原文：」前的非空白 preamble，退回純文字保留完整內容，
+  // 刻意不改動 extractPhotoSections，避免影響既有扣量／缺段判斷邏輯。
+  const rawHeaderIndex = options.guardedText.indexOf(PHOTO_RAW_HEADER)
+  if (rawHeaderIndex > 0 && options.guardedText.slice(0, rawHeaderIndex).trim().length > 0) {
+    return null
+  }
   const sections = extractPhotoSections(options.guardedText)
   if (!sections) return null
   if (isUnclearPhotoResult(sections, options.rawText)) return null

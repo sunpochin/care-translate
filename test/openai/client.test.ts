@@ -103,4 +103,63 @@ describe("callOpenAI", () => {
     const logged = logSpy.mock.calls.map((call) => call[0] as string).join("\n")
     expect(logged).toContain("openai_timeout")
   })
+
+  it("reports failure kinds via onFailure for circuit breaker classification", async () => {
+    const onFailure = vi.fn()
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 429 }))
+    await expect(callOpenAI("prompt", "fake-key", undefined, { onFailure })).resolves.toBeNull()
+    expect(onFailure).toHaveBeenLastCalledWith("rate_limit")
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 503 }))
+    await expect(callOpenAI("prompt", "fake-key", undefined, { onFailure })).resolves.toBeNull()
+    expect(onFailure).toHaveBeenLastCalledWith("service_unavailable")
+
+    // 確認 500/502/504/520/522/524 維持 transient_http（408 為 timeout），不會被誤判成永久設定錯誤。
+    for (const status of [500, 502, 504, 520, 522, 524]) {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status }))
+      await expect(callOpenAI("prompt", "fake-key", undefined, { onFailure })).resolves.toBeNull()
+      expect(onFailure).toHaveBeenLastCalledWith("transient_http")
+    }
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 408 }))
+    await expect(callOpenAI("prompt", "fake-key", undefined, { onFailure })).resolves.toBeNull()
+    expect(onFailure).toHaveBeenLastCalledWith("timeout")
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 400 }))
+    await expect(callOpenAI("prompt", "fake-key", undefined, { onFailure })).resolves.toBeNull()
+    expect(onFailure).toHaveBeenLastCalledWith("api_error")
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 401 }))
+    await expect(callOpenAI("prompt", "fake-key", undefined, { onFailure })).resolves.toBeNull()
+    expect(onFailure).toHaveBeenLastCalledWith("api_error")
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          status: "incomplete",
+          incomplete_details: { reason: "max_output_tokens" }
+        })
+      })
+    )
+    await expect(callOpenAI("prompt", "fake-key", undefined, { onFailure })).resolves.toBeNull()
+    expect(onFailure).toHaveBeenLastCalledWith("truncated")
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({ ok: true, json: async () => ({ output: [] }) })
+    )
+    await expect(callOpenAI("prompt", "fake-key", undefined, { onFailure })).resolves.toBeNull()
+    expect(onFailure).toHaveBeenLastCalledWith("empty")
+
+    const abortError = new Error("The operation was aborted")
+    abortError.name = "AbortError"
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(abortError))
+    await expect(callOpenAI("prompt", "fake-key", undefined, { onFailure })).resolves.toBeNull()
+    expect(onFailure).toHaveBeenLastCalledWith("timeout")
+
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("network down")))
+    await expect(callOpenAI("prompt", "fake-key", undefined, { onFailure })).resolves.toBeNull()
+    expect(onFailure).toHaveBeenLastCalledWith("fetch_error")
+  })
 })

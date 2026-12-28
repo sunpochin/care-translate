@@ -1,0 +1,88 @@
+# 檔案用途：當 main 分支更新 eval-viewer 或其共用的同構規則／語料，或手動觸發 workflow_dispatch 時，自動驗證並部署 apps/eval-viewer 純靜態站點至 GitHub Pages。
+# 所在層：.github/workflows；與 ci.yml、deploy-staging.yml 並列，獨立於 Cloudflare Worker 正式部署。
+# 主要關聯：使用 apps/eval-viewer/package-lock.json、scripts/benchmarkRules.ts、src/translate/safetyGuard.ts 與 scripts/fixtures/，產出 .output/public 交由 GitHub Pages 託管。
+
+name: Deploy Eval Viewer (GitHub Pages)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      # eval-viewer 以最小別名直接同構引用這些根目錄純規則與語料，任一異動都需重建公開 Demo 避免邏輯與語料脫節
+      - "apps/eval-viewer/**"
+      - "scripts/benchmarkRules.ts"
+      - "src/translate/safetyGuard.ts"
+      - "scripts/fixtures/**"
+      - ".github/workflows/deploy-eval-viewer.yml"
+  workflow_dispatch:
+
+# 最小權限原則：workflow 預設只讀 repo；僅 build 讀取 Pages 設定，僅 deploy 取得 pages:write 與 id-token:write
+permissions:
+  contents: read
+
+# 序列化 Pages 部署，且 cancel-in-progress 設為 false，避免正在發布的靜態站點被中途取消而停在半完成狀態
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
+    defaults:
+      run:
+        working-directory: apps/eval-viewer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          # 與根專案 CI 維持一致的 Node 22 基線，避免本地與 CI 執行行為飄移
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/eval-viewer/package-lock.json
+      - run: npm ci
+      # 先跑測試與型別檢查再呼叫 configure-pages，確保即使 repo 尚未啟用 Pages，程式錯誤也會優先且明確暴露
+      - run: npm test
+      - run: npm run typecheck
+      - name: Setup Pages
+        id: pages
+        uses: actions/configure-pages@v5
+      - name: Generate static site
+        env:
+          # 透過 env 傳遞 action output 而非直接插值進 shell，避免潛在表達式注入
+          PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path }}
+        run: |
+          # 正規化 base path，讓專案子路徑（如 /care-translate）與自訂網域／<owner>.github.io（空字串）
+          # 都穩定輸出單一前導與結尾斜線，避免靜態資源或前端路由出現雙斜線或 404
+          trimmed="${PAGES_BASE_PATH%/}"
+          if [ -z "${trimmed}" ]; then
+            base_url="/"
+          else
+            case "${trimmed}" in
+              /*) base_url="${trimmed}/" ;;
+              *) base_url="/${trimmed}/" ;;
+            esac
+          fi
+          echo "Using NUXT_APP_BASE_URL=${base_url}"
+          NUXT_APP_BASE_URL="${base_url}" npm run generate
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          # GitHub Action 的 with.path 不受 defaults.run.working-directory 影響，必須寫相對於 repo 根目錄的完整路徑
+          path: apps/eval-viewer/.output/public
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

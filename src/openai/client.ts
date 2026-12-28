@@ -3,6 +3,7 @@
 // 主要關聯：由 webhook 文字翻譯流程呼叫，失敗時回退到既有 Gemini 流程。
 
 import { safeLog } from "../privacy/logGuard"
+import { classifyHttpFailureStatus, type ProviderFailureKind } from "../translate/provider"
 
 const DEFAULT_MODEL = "gpt-5.6-sol"
 const OPENAI_TIMEOUT_MS = 15_000
@@ -19,6 +20,7 @@ interface OpenAIResponse {
 export interface OpenAICallOptions {
   maxOutputTokens?: number
   logLabel?: string
+  onFailure?: (kind: ProviderFailureKind) => void
 }
 
 const extractOutputText = (response: OpenAIResponse): string | null => {
@@ -61,6 +63,7 @@ export const callOpenAI = async (
 
     if (!response.ok) {
       safeLog({ type: "openai_api_error", status: response.status, detail: options.logLabel })
+      options.onFailure?.(classifyHttpFailureStatus(response.status))
       return null
     }
 
@@ -69,21 +72,25 @@ export const callOpenAI = async (
     // reasoning token 用量會跟輸出文字共用同一個 max_output_tokens 額度，額度用完時 status 會是
     // "incomplete"，output_text 常常只剩半句話。這種殘缺翻譯不能直接回給使用者，當失敗讓上層 fallback。
     if (body.status === "incomplete") {
+      const reason = body.incomplete_details?.reason ?? "unknown"
       safeLog({
         type: "openai_truncated_response",
-        detail: options.logLabel
-          ? `${options.logLabel}:${body.incomplete_details?.reason ?? "unknown"}`
-          : body.incomplete_details?.reason
+        detail: options.logLabel ? `${options.logLabel}:${reason}` : reason
       })
+      options.onFailure?.("truncated")
       return null
     }
 
     const text = extractOutputText(body)
-    if (!text) safeLog({ type: "openai_empty_response", detail: options.logLabel })
+    if (!text) {
+      safeLog({ type: "openai_empty_response", detail: options.logLabel })
+      options.onFailure?.("empty")
+    }
     return text
   } catch (error) {
     const isAbort = error instanceof Error && error.name === "AbortError"
     safeLog({ type: isAbort ? "openai_timeout" : "openai_fetch_error", detail: options.logLabel })
+    options.onFailure?.(isAbort ? "timeout" : "fetch_error")
     return null
   } finally {
     clearTimeout(timeout)
