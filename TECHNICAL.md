@@ -260,7 +260,13 @@ LINE access token 過期時，翻譯與告警推播會「一起」失敗，而�
 
 ### 照護語氣是能力宣告，不是預設
 
-`capabilities.caregiverTone` 表示這家的輸出已套用照護語氣規則、可以直接回給使用者。router 只會把 `caregiverTone: true` 的 provider 放進 chain，其餘會跳過並記 `translation_provider_skipped`。未來接 DeepL／Cloud Translation 時必須設 `false`：它可以被比較腳本直接呼叫來量延遲與品質（TODO.md 步驟 2），但在「翻譯 API 出結果 + 語氣後處理」那層存在之前（步驟 3），不會拿它的輸出直接回覆使用者。
+`capabilities.caregiverTone` 表示這家的輸出已套用照護語氣規則、可以直接回給使用者。router 只會把 `caregiverTone: true` 的 provider 放進 chain，其餘會跳過並記 `translation_provider_skipped`。`src/translate/providers/googleTranslate.ts`（Google Cloud Translation API v2）已實作完成作為步驟 2 的基準對照 adapter，刻意維持：
+
+- `capabilities.caregiverTone: false`：在「翻譯 API 出結果 + 語氣後處理」那層存在之前（TODO.md 步驟 3），不會拿它的輸出直接回覆使用者。
+- `pricing: {}`：尚未決定 units，讓 `supportsTask()` 回 `false`、`priceTask()` 直接 throw，避免誤算成 0 unit 免費或錯誤扣款。
+- 已登錄進 `TRANSLATION_PROVIDERS`（讓 `getTranslationProvider("google_translate")` 與 `scripts/benchmark-translation.ts` 可直接取得），但刻意**尚未**加入 `TASK_PROVIDER_ORDER`，避免設定 `GOOGLE_TRANSLATE_API_KEY` 跑分時在每則正式訊息洗出 `translation_provider_skipped` log。
+- 以 `X-Goog-Api-Key` header 傳遞金鑰（不放 URL query string）、明確帶 `format: "text"`（避免 v2 預設 HTML 逸出把 `'` 轉成 `&#39;`）、`mode === "unknown"` 回 `null` 不猜語言方向，逾時（10 秒）、HTTP 錯誤與空回應一律回 `null` 且不記原文或金鑰。
+- `scripts/benchmark-translation.ts` 預設納入 `google_translate`，缺 `GOOGLE_TRANSLATE_API_KEY` 時提示並安全略過；多家同時執行時輸出跨 provider 基準對照表（硬性 PASS 率、延遲 p50/p95 ms、判定不一致題目輸出），並禁止以純翻譯 API 擔任 `--judge-model`。
 
 ### 語音的翻譯步驟
 
@@ -273,6 +279,8 @@ LINE access token 過期時，翻譯與告警推播會「一起」失敗，而�
 - **價格留在 metering、provider 只回 id**：這就是改版前的樣子，結果是 `estimateUnits` 要自己知道 OpenAI 比較貴；Issue 明確要求消掉這份重複知識。
 - **未標價的任務回 0 units**：0 在 `meterUsage()` 裡代表免費短句，會把程式錯誤變成白送；改為 throw。
 - **router 不管 `caregiverTone`，只當文件註記**：那這個欄位就只是註解；讓 router 真的過濾，未來接純翻譯 API 時才不會因為忘了看文件而把生硬譯文直接送給看護。
+- **Google Translation v2 把金鑰放在 `?key=` query string 或沿用預設 `format: "html"`**：query string 容易隨 URL 流進 proxy/錯誤追蹤 log，預設 HTML 格式會把單引號／雙引號轉成 entity 破壞自然度與 benchmark 比對；改用 `X-Goog-Api-Key` header 與明確 `format: "text"`。
+- **步驟 2 就把 `google_translate` 塞進 `TASK_PROVIDER_ORDER` 或先填假價格**：會讓正式請求每次多印 `translation_provider_skipped` 噪音，或讓尚未決定的價格誤被當成 0/假單價；採雙重防線先不入 `TASK_PROVIDER_ORDER` 且 `pricing: {}`，等步驟 3 補齊語氣後處理與定價後再開啟。
 
 ## 手動驗證腳本：scripts/verify-audio.ts（Issue #47）
 
