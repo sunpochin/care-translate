@@ -333,5 +333,33 @@ describe("provider router", () => {
       const logged = logSpy.mock.calls.map((call) => call[0] as string).join("\n")
       expect(logged).toContain("translation_provider_unavailable")
     })
+
+    it("轉接 onFailure 勾點，並在 provider 拋出例外時回報 transient provider_exception", async () => {
+      const failures: { providerId: string; kind: string; reason: string }[] = []
+      const router = createProviderRouter([
+        fakeOpenAI({
+          translateText: vi.fn(async (req) => {
+            req.onFailure?.({ providerId: "openai", kind: "permanent", reason: "http_401" })
+            return null
+          })
+        }),
+        fakeGemini({
+          translateText: vi.fn(async () => {
+            throw new Error("boom")
+          })
+        })
+      ])
+
+      const outcome = await router.runTextTranslation("text", "zh", "你好", WITH_OPENAI, {
+        alertOnExhausted: false,
+        onFailure: (failure) => failures.push(failure)
+      })
+
+      expect(outcome).toEqual({ ok: false, text: null, providerId: null })
+      expect(failures).toEqual([
+        { providerId: "openai", kind: "permanent", reason: "http_401" },
+        { providerId: "gemini", kind: "transient", reason: "provider_exception" }
+      ])
+    })
   })
 })

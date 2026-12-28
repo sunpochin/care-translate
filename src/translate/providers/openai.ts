@@ -23,7 +23,14 @@ export const openaiProvider: TranslationProvider = {
       env.OPENAI_TEXT_MODEL,
       // 額度依原文長度換算，不再是固定 512：reasoning token 跟譯文共用這個額度，
       // 固定值會讓長訊息的推理先吃光額度、回傳截斷結果（見 src/translate/provider.ts 的事故註解）。
-      { maxOutputTokens: resolveTextTranslationBudget(request.text), logLabel: request.logLabel }
+      {
+        maxOutputTokens: resolveTextTranslationBudget(request.text),
+        logLabel: request.logLabel,
+        // 只在呼叫端需要觀測失敗原因（例如金絲雀）時轉接，補上 providerId。
+        onFailure: request.onFailure
+          ? (failure) => request.onFailure?.({ providerId: "openai", ...failure })
+          : undefined
+      }
     )
   }
 }

@@ -1,5 +1,10 @@
+// 檔案用途：封裝 Gemini generateContent HTTP 呼叫、暫時性狀態重試、截斷偵測與安全用量紀錄。
+// 所在層：src/gemini，為底層外部模型 HTTP adapter，與 src/openai/client.ts 並列。
+// 主要關聯：由 src/translate/providers/gemini.ts 呼叫；失敗語意與分類對齊 src/translate/provider.ts。
+
 import type { GeminiGenerateContentResponse } from "./types"
 import { safeLog } from "../privacy/logGuard"
+import { classifyHttpFailure, type ProviderFailureDetail } from "../translate/provider"
 
 // 照護訊息常有家用品名與委婉語氣，Lite 曾把「安裝」誤譯成「放進去」，所以預設保守用 Flash。
 const DEFAULT_MODEL = "gemini-2.5-flash"
@@ -17,6 +22,7 @@ export interface GeminiInlineDataPart {
 export interface GeminiCallOptions {
   maxOutputTokens?: number
   logLabel?: string
+  onFailure?: (failure: ProviderFailureDetail) => void
 }
 
 const requestGemini = (
@@ -75,6 +81,12 @@ export const callGemini = async (
 
     if (!response.ok) {
       safeLog({ type: "gemini_api_error", status: response.status })
+      // status 缺漏（例如簡化 mock）時視同 unknown-ish 的暫時性錯誤，避免誤判成設定失效。
+      options.onFailure?.(
+        typeof response.status === "number"
+          ? classifyHttpFailure(response.status)
+          : { kind: "transient", reason: "http_error" }
+      )
       return null
     }
 
@@ -87,6 +99,7 @@ export const callGemini = async (
     // 若照樣回傳，使用者會收到斷句的翻譯而完全看不出來，寧可當失敗讓上層 fallback 到下一個 provider。
     if (candidate?.finishReason === "MAX_TOKENS") {
       safeLog({ type: "gemini_truncated_response", detail: options.logLabel })
+      options.onFailure?.({ kind: "output_invalid", reason: "truncated_max_tokens" })
       return null
     }
 
@@ -111,12 +124,14 @@ export const callGemini = async (
 
     if (!text) {
       safeLog({ type: "gemini_empty_response", detail: data.candidates?.[0]?.finishReason })
+      options.onFailure?.({ kind: "output_invalid", reason: "empty_response" })
     }
 
     return text ?? null
   } catch (error) {
     const isAbort = error instanceof Error && error.name === "AbortError"
     safeLog({ type: isAbort ? "gemini_timeout" : "gemini_fetch_error" })
+    options.onFailure?.({ kind: "transient", reason: isAbort ? "timeout" : "fetch_error" })
     return null
   } finally {
     clearTimeout(timeout)

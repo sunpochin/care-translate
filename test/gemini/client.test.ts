@@ -1,3 +1,7 @@
+// 檔案用途：驗證 Gemini API adapter 的回應解析、429/503 重試、截斷偵測與失敗分類回報。
+// 所在層：test/gemini，對應 src/gemini/client.ts 的外部服務邊界測試。
+// 主要關聯：使用 mock fetch，不打真實 API；失敗分類供 src/ops/canary.ts 區分瞬斷與設定錯誤。
+
 import { describe, it, expect, vi, afterEach } from "vitest"
 import { callGemini } from "../../src/gemini/client"
 
@@ -265,5 +269,45 @@ describe("callGemini", () => {
 
     const requestBody = JSON.parse(fetchSpy.mock.calls[0]![1].body as string)
     expect(requestBody.contents[0].parts).toEqual([{ text: "prompt" }])
+  })
+
+  it("classifies HTTP, timeout, and MAX_TOKENS failures via onFailure", async () => {
+    const failures: { kind: string; reason: string; status?: number }[] = []
+    const onFailure = (failure: { kind: string; reason: string; status?: number }) => {
+      failures.push(failure)
+    }
+
+    vi.useFakeTimers()
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 503 }))
+    const retryPromise = callGemini("prompt", "fake-key", undefined, undefined, { onFailure })
+    await vi.runAllTimersAsync()
+    await retryPromise
+    vi.useRealTimers()
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 404 }))
+    await callGemini("prompt", "fake-key", undefined, undefined, { onFailure })
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          candidates: [{ finishReason: "MAX_TOKENS", content: {} }]
+        })
+      })
+    )
+    await callGemini("prompt", "fake-key", undefined, undefined, { onFailure })
+
+    const abortError = new Error("aborted")
+    abortError.name = "AbortError"
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(abortError))
+    await callGemini("prompt", "fake-key", undefined, undefined, { onFailure })
+
+    expect(failures).toEqual([
+      { kind: "transient", reason: "http_503", status: 503 },
+      { kind: "permanent", reason: "http_404", status: 404 },
+      { kind: "output_invalid", reason: "truncated_max_tokens" },
+      { kind: "transient", reason: "timeout" }
+    ])
   })
 })

@@ -9,6 +9,7 @@ import type { LanguageMode } from "./languageDetect"
 import {
   calculateProviderUnits,
   type InlineMedia,
+  type ProviderFailure,
   type ProviderOutcome,
   type TranslationProvider,
   type TranslationProviderId,
@@ -50,6 +51,8 @@ type TextTranslationTask = Extract<TranslationTask, "text" | "audio">
 export interface TranslationRunOptions {
   // chain 全數失敗時要不要主動推播告警。見 runChain 的說明。
   alertOnExhausted?: boolean
+  // 選填的失敗觀測勾點，讓金絲雀能分辨 429/503/timeout 瞬斷與 401/404/截斷等持續性異常。
+  onFailure?: (failure: ProviderFailure) => void
 }
 
 // registry 可注入，讓測試與未來的 provider 比較腳本能塞假的或額外的 provider，不必動全域清單。
@@ -110,7 +113,7 @@ export const createProviderRouter = (registry: readonly TranslationProvider[]) =
     step: string,
     env: Env,
     operation: (provider: TranslationProvider) => Promise<string | null> | undefined,
-    { alertOnExhausted = true }: TranslationRunOptions = {}
+    { alertOnExhausted = true, onFailure }: TranslationRunOptions = {}
   ): Promise<ProviderOutcome> => {
     const chain = resolveProviderChain(task, env)
     if (chain.length === 0) {
@@ -127,6 +130,7 @@ export const createProviderRouter = (registry: readonly TranslationProvider[]) =
         // 契約規定 adapter 不該 throw；萬一有 adapter 違約，這裡接住當成失敗往下 fallback，
         // 使用者才一定拿得到道歉訊息，而不是整個事件炸掉、什麼都收不到。
         safeLog({ type: `${provider.id}_call_failed`, detail: step })
+        onFailure?.({ providerId: provider.id, kind: "transient", reason: "provider_exception" })
       }
       safeLog({ type: `${provider.id}_call_end`, status: text ? 200 : 500, detail: step })
       if (text) return { ok: true, text, providerId: provider.id }
@@ -158,7 +162,8 @@ export const createProviderRouter = (registry: readonly TranslationProvider[]) =
       task,
       logLabel,
       env,
-      (provider) => provider.translateText?.({ mode, text, logLabel }, env),
+      (provider) =>
+        provider.translateText?.({ mode, text, logLabel, onFailure: options.onFailure }, env),
       options
     )
   }

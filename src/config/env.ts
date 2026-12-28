@@ -39,11 +39,17 @@ export interface Env {
   // 型別是 string 而不是 boolean：wrangler vars 與 Worker secrets 傳進來的都是字串。
   PAYMENTS_ENABLED?: string
 
-  // 翻譯金絲雀總開關（見 issue：金絲雀誤報吵人，先關掉待之後認真修）。
+  // 翻譯金絲雀總開關（src/ops/canary.ts；誤報抑制修法見 TECHNICAL.md「翻譯金絲雀」）。
   // 預設視為開啟（沒設定、拼錯都當作開啟），要暫停金絲雀才需要明確寫 "false"／"0"，
   // 跟 PAYMENTS_ENABLED 的 fail-closed 方向相反：這裡關掉是暫時止吵，不是安全防線。
   CANARY_ENABLED?: string
+
+  // 暫時性失敗（429／5xx／逾時／網路錯誤）連續幾次排程失敗才告警，預設 2 次（兩小時連續異常）。
+  // 型別為 string 是因為 wrangler vars 與 Worker secrets 傳進來的都是字串。
+  CANARY_FAILURE_THRESHOLD?: string
 }
+
+export const DEFAULT_CANARY_FAILURE_THRESHOLD = 2
 
 // fail-closed：只有明確寫 "true"／"1" 才算開啟，變數沒設定、拼錯或寫成 "false" 都當作關閉。
 // 這裡刻意不做「有值就是開」的寬鬆解讀——寫成 fail-open 會在特店審核未過時把付款頁曝光出去，屬於合規風險。
@@ -57,4 +63,12 @@ export const isPaymentsEnabled = (env: Env): boolean => {
 export const isCanaryEnabled = (env: Env): boolean => {
   const raw = env.CANARY_ENABLED?.trim().toLowerCase()
   return raw !== "false" && raw !== "0"
+}
+
+// 只接受正整數；漏設、拼錯或寫成 0 時退回預設 2，避免誤設把抑制關掉或讓條件永遠不成立。
+export const getCanaryFailureThreshold = (env: Env): number => {
+  const raw = env.CANARY_FAILURE_THRESHOLD?.trim()
+  if (!raw || !/^\d+$/.test(raw)) return DEFAULT_CANARY_FAILURE_THRESHOLD
+  const parsed = Number(raw)
+  return parsed >= 1 ? parsed : DEFAULT_CANARY_FAILURE_THRESHOLD
 }

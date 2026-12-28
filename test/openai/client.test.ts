@@ -103,4 +103,42 @@ describe("callOpenAI", () => {
     const logged = logSpy.mock.calls.map((call) => call[0] as string).join("\n")
     expect(logged).toContain("openai_timeout")
   })
+
+  it("classifies HTTP, timeout, and incomplete failures via onFailure", async () => {
+    const failures: { kind: string; reason: string; status?: number }[] = []
+    const onFailure = (failure: { kind: string; reason: string; status?: number }) => {
+      failures.push(failure)
+    }
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 429 }))
+    await callOpenAI("prompt", "fake-key", undefined, { onFailure })
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 401 }))
+    await callOpenAI("prompt", "fake-key", undefined, { onFailure })
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          status: "incomplete",
+          incomplete_details: { reason: "max_output_tokens" },
+          output: []
+        })
+      })
+    )
+    await callOpenAI("prompt", "fake-key", undefined, { onFailure })
+
+    const abortError = new Error("aborted")
+    abortError.name = "AbortError"
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(abortError))
+    await callOpenAI("prompt", "fake-key", undefined, { onFailure })
+
+    expect(failures).toEqual([
+      { kind: "transient", reason: "http_429", status: 429 },
+      { kind: "permanent", reason: "http_401", status: 401 },
+      { kind: "output_invalid", reason: "truncated_max_output_tokens" },
+      { kind: "transient", reason: "timeout" }
+    ])
+  })
 })

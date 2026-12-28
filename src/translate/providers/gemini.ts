@@ -39,7 +39,14 @@ export const geminiProvider: TranslationProvider = {
       undefined,
       // 與 OpenAI 同一套額度規則：Gemini 的 thinking token 同樣跟譯文共用 maxOutputTokens，
       // fallback 若沿用固定值，第一家爆掉時第二家必然一起爆（見 src/translate/provider.ts 的事故註解）。
-      { maxOutputTokens: resolveTextTranslationBudget(request.text), logLabel: request.logLabel }
+      {
+        maxOutputTokens: resolveTextTranslationBudget(request.text),
+        logLabel: request.logLabel,
+        // 只在呼叫端需要觀測失敗原因（例如金絲雀）時轉接，補上 providerId。
+        onFailure: request.onFailure
+          ? (failure) => request.onFailure?.({ providerId: "gemini", ...failure })
+          : undefined
+      }
     ),
   transcribeAudio: (request, env) =>
     callGemini(

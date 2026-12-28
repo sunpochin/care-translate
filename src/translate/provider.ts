@@ -13,6 +13,30 @@ export type TranslationTask = "text" | "audio" | "photo"
 // provider id 會寫進 usage_events.provider 欄位與 log；改名等於改帳本語意，請當成穩定識別碼。
 export type TranslationProviderId = "gemini" | "openai"
 
+// 區分 provider 失敗性質，讓主動監控（金絲雀）能將短暫抖動與設定／結構錯誤分流，
+// 同時不改變既有「失敗回 null、不 throw」的 adapter 契約。
+export type ProviderFailureKind = "transient" | "permanent" | "output_invalid"
+
+export interface ProviderFailureDetail {
+  kind: ProviderFailureKind
+  reason: string
+  status?: number
+}
+
+export interface ProviderFailure extends ProviderFailureDetail {
+  providerId: TranslationProviderId
+}
+
+// 429 與 5xx 多半是上游暫時限流或負載抖動；其餘如 400／401／403／404 多屬設定或模型失效，
+// 集中定義在此避免 Gemini 與 OpenAI client 各自判斷而口徑漂移。
+const TRANSIENT_HTTP_STATUSES = new Set([429, 500, 502, 503, 504])
+
+export const classifyHttpFailure = (status: number): ProviderFailureDetail => ({
+  kind: TRANSIENT_HTTP_STATUSES.has(status) ? "transient" : "permanent",
+  reason: `http_${status}`,
+  status
+})
+
 export interface InlineMedia {
   mimeType: string
   base64Data: string
@@ -24,6 +48,8 @@ export interface TextTranslationRequest {
   text: string
   // 只進 usage log 的標籤（text／audio_translation），不含訊息內容。
   logLabel: string
+  // 選填的失敗觀測勾點，供金絲雀分類失敗原因；未傳入時不影響任何既有呼叫端。
+  onFailure?: (failure: ProviderFailure) => void
 }
 
 export interface AudioTranscriptionRequest {
