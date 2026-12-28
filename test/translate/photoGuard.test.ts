@@ -925,9 +925,82 @@ describe("photoGuard（Issue #72）", () => {
     expect(warningLines).not.toContain("9".repeat(100))
   })
 
-  it("長串連續中文數字無「半」字時不得觸發 O(N^2) 回溯", () => {
+  it("長串連續中文數字無「半」字或重複省略小數／半量詞時皆須維持線性時間", () => {
     const start = Date.now()
     applyPhotoGuard(buildText(`${"一".repeat(10_000)}X`, "1", "1", "無"), FALLBACK)
+    applyPhotoGuard(buildText("點五mg".repeat(10_000), "0.5", "0.5", "無"), FALLBACK)
+    applyPhotoGuard(buildText("一顆半".repeat(10_000), "1.5", "1.5", "無"), FALLBACK)
     expect(Date.now() - start).toBeLessThan(1_000)
+  })
+
+  it("混寫阿拉伯數字＋中文點小數、份丸貼噴下秒前導小數與 ASCII 單位＋半皆須正確解析", () => {
+    // 1. 混寫「0 點五毫克」「1 點五毫克」「3 點二五毫克」「0 點五％」「1點五毫克」不得漏出 0／1／5／25。
+    const mixedCases = [
+      ["0 點五毫克", "0.5 mg", "5 mg"],
+      ["每次 0 點五毫克", "0.5 mg", "0 mg"],
+      ["0 點五％", "0.5%", "5%"],
+      ["1 點五毫克", "1.5 mg", "5 mg"],
+      ["1 點五毫克", "1.5 mg", "1 mg"],
+      ["１ 點五毫克", "1.5 mg", "5 mg"],
+      ["1點五毫克", "1.5 mg", "5 mg"],
+      ["3 點二五毫克", "3.25 mg", "25 mg"],
+      ["2 點五顆", "2.5 tablet", "5 tablet"],
+      ["早上 1 點五顆", "1.5 tablet", "5 tablet"]
+    ] as const
+    for (const [src, ok, bad] of mixedCases) {
+      expect(
+        applyPhotoGuard(buildText(src, ok, ok, "無"), FALLBACK).failureType,
+        `${src} ok=${ok}`
+      ).toBeUndefined()
+      expect(
+        applyPhotoGuard(buildText(src, bad, bad, "無"), FALLBACK).failureType,
+        `${src} bad=${bad}`
+      ).toBe("number_mismatch")
+    }
+
+    // 2. 份／丸／貼／噴／下／秒 省略前導零小數應解析為 0.5 並擋住 5。
+    for (const unit of ["份", "丸", "貼", "噴", "下", "秒"]) {
+      expect(
+        applyPhotoGuard(buildText(`每次點五 ${unit}`, "0.5", "0.5", "無"), FALLBACK).failureType,
+        `點五 ${unit} ok`
+      ).toBeUndefined()
+      expect(
+        applyPhotoGuard(buildText(`每次點五 ${unit}`, "5", "5", "無"), FALLBACK).failureType,
+        `點五 ${unit} bad`
+      ).toBe("number_mismatch")
+    }
+
+    // 3. ASCII 單位＋「半」應解析為 1.5 並擋住 1。
+    for (const unit of ["mg", "ml", "cc", "ug", "μg", "µg", "kg", "cm", "mm", "IU", "g", "L"]) {
+      expect(
+        applyPhotoGuard(buildText(`每日一${unit}半`, `1.5 ${unit}`, `1.5 ${unit}`, "無"), FALLBACK)
+          .failureType,
+        `一${unit}半 ok`
+      ).toBeUndefined()
+      expect(
+        applyPhotoGuard(buildText(`每日一${unit}半`, `1 ${unit}`, `1 ${unit}`, "無"), FALLBACK)
+          .failureType,
+        `一${unit}半 bad`
+      ).toBe("number_mismatch")
+    }
+
+    // 4. 額外非數詞黑名單與「萬一十毫克不夠」。
+    for (const [src, bad] of [
+      ["慢點一顆", "0.1 tablet"],
+      ["再點一顆", "0.1 tablet"],
+      ["先點一顆", "0.1 tablet"],
+      ["這點一顆", "0.1 tablet"],
+      ["加點一包", "0.1 bungkus"],
+      ["留點一包", "0.1 bungkus"],
+      ["斑點一片", "0.1 lembar"],
+      ["白點一片", "0.1 lembar"],
+      ["差點一顆", "0.1 tablet"],
+      ["萬一十毫克不夠", "10010 mg"]
+    ] as const) {
+      expect(
+        applyPhotoGuard(buildText(src, bad, bad, "無"), FALLBACK).failureType,
+        `${src} bad`
+      ).toBe("number_mismatch")
+    }
   })
 })
