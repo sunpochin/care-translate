@@ -758,14 +758,20 @@ export const isUnclearPhotoResult = (sections: PhotoSections, rawText: string): 
   return UNCLEAR_RAW_ONLY_VALUES.has(normalizedRaw)
 }
 
-// 子句層級否定詞防護：以句讀邊界切開，只要同一子句內出現否定詞就抑制該時段正向標籤，
-// 避免「睡前請勿服用」「請勿飯前或空腹服用」「jangan diminum sebelum makan atau sebelum tidur」「jangan makan sebelum tidur」等非緊鄰句型繞過檢查；
-// 「別」以負向後顧排除「特別／分別／區別／個別／差別／類別／性別／識別／級別」，避免誤抑正常用藥提醒。
-const TIMING_CLAUSE_SPLIT_PATTERN = /[。\n；;，,！？!?]/
+// 子句層級否定詞防護：先依句界切句，再依逗號切子句；
+// 同一句內一旦出現否定詞，後續未帶顯式轉折／肯定引導詞的列舉子句仍延續否定作用域，
+// 避免「請勿於飯前，空腹服用」「Jangan diminum sebelum makan, perut kosong atau sebelum tidur」漏出禁忌綠標；
+// 「別」以負向後顧排除「特別／分別／區別／個別／差別／類別／性別／識別／級別／辨別」，避免誤抑正常用藥提醒。
+const TIMING_SENTENCE_SPLIT_PATTERN = /[。\n；;！？!?]|\.(?!\d)/
+const TIMING_SUBCLAUSE_SPLIT_PATTERN = /[，,]/
 const ZH_TIMING_CLAUSE_NEGATION_PATTERN =
-  /(?:請勿|切勿|勿|不可|不要|禁|禁止|避免|不能|不需|不用|不必|不得|(?<![特分區個差類性識級])別|不應|不建議)/
+  /(?:請勿|切勿|勿|不可|不要|不宜|不准|不許|禁|禁止|避免|不能|不需|不用|不必|不得|停用|暫停|(?<![特分區個差類性識級辨])別|不應|不建議)/
 const ID_TIMING_CLAUSE_NEGATION_PATTERN =
-  /\b(?:jangan|dilarang|hindari|tanpa|tidak\s+boleh|tak\s+boleh|tidak\s+perlu|tidak\s+disarankan)\b/i
+  /\b(?:janganlah|jangan|dilarang|dihindari|hindari|tanpa|bukan|tidak\s+boleh|tak\s+boleh|tidak\s+perlu|tidak\s+disarankan|tidak\s+dianjurkan|(?:gak|ga|tdk|nggak)\s+boleh)\b/i
+const ZH_CLAUSE_CONTRAST_RESET_PATTERN =
+  /^\s*(?:但(?:是)?|不過|然而|請|改為|改在|改成|應該|應|建議|宜|可於|可以)/
+const ID_CLAUSE_CONTRAST_RESET_PATTERN =
+  /^\s*(?:tetapi|tapi|melainkan|namun|akan\s+tetapi|sebaiknya|seharusnya|dianjurkan|harus|boleh|silakan)\b/i
 
 interface TimingRule {
   label: string
@@ -847,6 +853,11 @@ const isClauseNegated = (clause: string, lang: "zh" | "id"): boolean =>
     ? ZH_TIMING_CLAUSE_NEGATION_PATTERN.test(clause)
     : ID_TIMING_CLAUSE_NEGATION_PATTERN.test(clause)
 
+const isClauseContrastReset = (clause: string, lang: "zh" | "id"): boolean =>
+  lang === "zh"
+    ? ZH_CLAUSE_CONTRAST_RESET_PATTERN.test(clause)
+    : ID_CLAUSE_CONTRAST_RESET_PATTERN.test(clause)
+
 const scanTimingMatches = (
   text: string,
   pattern: RegExp,
@@ -855,15 +866,26 @@ const scanTimingMatches = (
   const matcher = new RegExp(pattern.source, pattern.flags)
   let matched = false
   let negated = false
-  for (const clause of text.split(TIMING_CLAUSE_SPLIT_PATTERN)) {
-    if (!clause) continue
-    // pattern 帶有 g flag，逐子句重用前必須歸零 lastIndex，避免前一子句匹配後漏掃下一子句。
-    matcher.lastIndex = 0
-    if (!matcher.test(clause)) continue
-    if (isClauseNegated(clause, lang)) {
-      negated = true
-    } else {
-      matched = true
+  for (const sentence of text.split(TIMING_SENTENCE_SPLIT_PATTERN)) {
+    if (!sentence) continue
+    let negatedInSentence = false
+    for (const subClause of sentence.split(TIMING_SUBCLAUSE_SPLIT_PATTERN)) {
+      if (!subClause) continue
+      const selfNegated = isClauseNegated(subClause, lang)
+      if (selfNegated) {
+        negatedInSentence = true
+      } else if (negatedInSentence && isClauseContrastReset(subClause, lang)) {
+        // 僅在出現顯式轉折或肯定引導詞（如「請飯後服用」「tetapi sesudah makan」）時才結束前段否定作用域。
+        negatedInSentence = false
+      }
+      // pattern 帶有 g flag，逐子句重用前必須歸零 lastIndex，避免前一子句匹配後漏掃下一子句。
+      matcher.lastIndex = 0
+      if (!matcher.test(subClause)) continue
+      if (negatedInSentence) {
+        negated = true
+      } else {
+        matched = true
+      }
     }
   }
   return { matched, negated }
@@ -892,6 +914,19 @@ export const extractMedicationHighlights = (
     if (zh.matched || id.matched) {
       matchedLabels.add(rule.label)
     }
+  }
+
+  // 若子時段（早／中／晚）任一遭否定，必須同步抑制包含它的集合標籤，避免「早中晚飯後，但不要在晚上吃」仍輸出「早中晚」。
+  if (
+    negatedLabels.has("早上 / Pagi") ||
+    negatedLabels.has("中午 / Siang") ||
+    negatedLabels.has("晚上 / Malam")
+  ) {
+    negatedLabels.add("早中晚 / Pagi・Siang・Malam")
+    negatedLabels.add("三餐 / Pagi・Siang・Malam")
+  }
+  if (negatedLabels.has("早上 / Pagi") || negatedLabels.has("晚上 / Malam")) {
+    negatedLabels.add("早晚 / Pagi & Malam")
   }
 
   const timingTags: string[] = []

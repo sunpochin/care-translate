@@ -299,6 +299,25 @@ describe("buildPhotoRecognitionFlexMessage", () => {
     expect(highlightBlockJson).toContain("中文摘要數字與辨識原文不一致")
     expect(highlightBlockJson).toContain("飯後 / Sesudah makan")
     expect(highlightBlockJson).not.toContain("每次 500mg，飯後服用")
+
+    const translationOnly = buildPhotoRecognitionFlexMessage({
+      rawText: guarded,
+      guardedText: guarded,
+      numberMismatch: true,
+      mismatchedSections: ["translation"]
+    })
+    const translationHighlight = JSON.stringify(getBodyContents(translationOnly!.contents)[1])
+    expect(translationHighlight).toContain("印尼文翻譯的數字與辨識原文不一致")
+    expect(translationHighlight).not.toContain("中文摘要數字與辨識原文不一致")
+
+    const both = buildPhotoRecognitionFlexMessage({
+      rawText: guarded,
+      guardedText: guarded,
+      numberMismatch: true,
+      mismatchedSections: ["summary", "translation"]
+    })
+    const bothHighlight = JSON.stringify(getBodyContents(both!.contents)[1])
+    expect(bothHighlight).toContain("中文摘要與印尼文翻譯的數字與辨識原文不一致")
   })
 
   it("缺少任一分區、照片模糊重拍提示或單段超過上限時，應回傳 null 讓呼叫端退回純文字", () => {

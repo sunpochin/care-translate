@@ -1214,10 +1214,10 @@ describe("extractPhotoSections / isUnclearPhotoResult / extractMedicationHighlig
     expect(highlights.dosageTruncated).toBe(false)
   })
 
-  it("否定語境（含子句層級中印非緊鄰句型）不應抽成正向時段標籤，且不誤抑含特別／分別之正常提醒", () => {
+  it("否定語境（含子句層級中印非緊鄰句型、逗號列舉否定延續與高頻醫療否定詞）不應抽成正向時段標籤", () => {
     const text = buildText(
-      "不可空腹，飯後服用，睡前不要吃。\n睡前請勿服用。請勿飯前或空腹服用。",
-      "Jangan perut kosong, minum sesudah makan, jangan minum sebelum tidur. Jangan diminum sebelum makan atau sebelum tidur. Jangan makan sebelum tidur.",
+      "不可空腹，請飯後服用，睡前不要吃。\n睡前請勿服用。請勿於飯前，空腹服用。",
+      "Jangan perut kosong. Minum sesudah makan, jangan minum sebelum tidur. Jangan diminum sebelum makan, perut kosong atau sebelum tidur. Jangan makan sebelum tidur.",
       "飯後服用",
       "無"
     )
@@ -1229,8 +1229,33 @@ describe("extractPhotoSections / isUnclearPhotoResult / extractMedicationHighlig
     expect(highlights.timingTags).not.toContain("飯前 / Sebelum makan")
     expect(highlights.timingTags).not.toContain("睡前 / Sebelum tidur")
 
+    const medicalNegText = buildText(
+      "不宜睡前服用。不准空腹服用。睡前停用。",
+      "Tidak dianjurkan sebelum makan. Bukan sebelum makan, tetapi sesudah makan. Harus dihindari saat perut kosong. Janganlah diminum sebelum tidur. Gak boleh sebelum tidur.",
+      "飯後服用",
+      "無"
+    )
+    const medicalNegHighlights = extractMedicationHighlights(extractPhotoSections(medicalNegText)!)
+    expect(medicalNegHighlights.timingTags).toContain("飯後 / Sesudah makan")
+    expect(medicalNegHighlights.timingTags).not.toContain("睡前 / Sebelum tidur")
+    expect(medicalNegHighlights.timingTags).not.toContain("空腹 / Perut kosong")
+    expect(medicalNegHighlights.timingTags).not.toContain("飯前 / Sebelum makan")
+
+    const compositeNegText = buildText(
+      "早中晚飯後，但不要在晚上吃",
+      "Sesudah makan pagi siang malam, tetapi jangan minum malam hari",
+      "飯後服用",
+      "無"
+    )
+    const compositeNegHighlights = extractMedicationHighlights(
+      extractPhotoSections(compositeNegText)!
+    )
+    expect(compositeNegHighlights.timingTags).toContain("飯後 / Sesudah makan")
+    expect(compositeNegHighlights.timingTags).not.toContain("早中晚 / Pagi・Siang・Malam")
+    expect(compositeNegHighlights.timingTags).not.toContain("晚上 / Malam")
+
     const normalText = buildText(
-      "特別注意：早晚分別服用",
+      "特別注意：早晚分別服用。辨別早晚服用。",
       "Perhatian khusus: minum pagi dan malam secara terpisah",
       "早晚服用",
       "無"

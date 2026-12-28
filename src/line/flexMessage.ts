@@ -9,6 +9,7 @@ import { type AdminStats, maskTenantId, tenantKindLabel } from "../db/adminStats
 import { MONTHLY_TOP_UP_CAP_TWD } from "../billing/topUpCap"
 import {
   PHOTO_RAW_HEADER,
+  type PhotoNumberMismatchSection,
   extractMedicationHighlights,
   extractPhotoSections,
   isUnclearPhotoResult
@@ -33,6 +34,7 @@ export interface BuildPhotoFlexOptions {
   // 經 applyPhotoGuard 處理後的文字，確保摘要數字不一致時不會把舊數字印在卡片上。
   guardedText: string
   numberMismatch?: boolean
+  mismatchedSections?: PhotoNumberMismatchSection[]
   // 危險訊號必須依模型原始辨識文字判斷後再傳入。
   hasDangerSignal?: boolean
   emergencyContact?: string
@@ -794,6 +796,20 @@ const buildPhotoAltText = (options: {
   return truncateByUtf16Length(combined, PHOTO_FLEX_MAX_ALT_TEXT_LENGTH)
 }
 
+const buildNumberMismatchHighlightText = (
+  mismatchedSections?: PhotoNumberMismatchSection[]
+): string => {
+  const hasSummary = mismatchedSections?.includes("summary") ?? false
+  const hasTranslation = mismatchedSections?.includes("translation") ?? false
+  if (hasSummary && hasTranslation) {
+    return "⚠️ 中文摘要與印尼文翻譯的數字與辨識原文不一致，請直接核對下方辨識原文並向藥師確認。\nAngka pada ringkasan dan terjemahan bahasa Indonesia tidak cocok dengan teks asli; harap cek teks asli dan konfirmasi ke apoteker."
+  }
+  if (hasTranslation) {
+    return "⚠️ 印尼文翻譯的數字與辨識原文不一致，請直接核對下方辨識原文並向藥師確認。\nAngka pada terjemahan bahasa Indonesia tidak cocok dengan teks asli; harap cek teks asli dan konfirmasi ke apoteker."
+  }
+  return "⚠️ 中文摘要數字與辨識原文不一致，請直接核對下方辨識原文並向藥師確認。\nAngka ringkasan tidak cocok dengan teks asli; harap cek teks asli dan konfirmasi ke apoteker."
+}
+
 const buildPhotoSectionBox = (options: {
   backgroundColor: string
   borderColor: string
@@ -930,7 +946,7 @@ export const buildPhotoRecognitionFlexMessage = (
     if (numberMismatch) {
       highlightChildren.push({
         type: "text",
-        text: "⚠️ 中文摘要數字與辨識原文不一致，請直接核對下方辨識原文並向藥師確認。\nAngka ringkasan tidak cocok dengan teks asli; harap cek teks asli dan konfirmasi ke apoteker.",
+        text: buildNumberMismatchHighlightText(options.mismatchedSections),
         size: "sm",
         weight: "bold",
         color: "#BF360C",

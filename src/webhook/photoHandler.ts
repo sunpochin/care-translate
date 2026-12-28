@@ -79,6 +79,7 @@ export const readPhotoAndReply = async (
           rawText: recognition.text,
           guardedText: guard.text,
           numberMismatch: guard.failureType === "number_mismatch",
+          mismatchedSections: guard.mismatchedSections,
           hasDangerSignal,
           emergencyContact: env.EMERGENCY_CONTACT
         })
