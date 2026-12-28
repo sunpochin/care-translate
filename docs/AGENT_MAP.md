@@ -24,7 +24,7 @@
 | 語音轉錄＋翻譯流程 | `src/webhook/audioHandler.ts`、`src/translate/audioReply.ts` | `test/webhook/audioHandler.test.ts`、`test/translate/audioReply.test.ts` |
 | 照片 OCR／辨識流程 | `src/webhook/photoHandler.ts` | `test/webhook/photoHandler.test.ts` |
 | `/用量` `/加值` `/訂閱` `/說明` 等指令 | `src/webhook/textCommands.ts`、`src/line/flexMessage.ts` | `test/webhook/textCommands.test.ts`、`test/line/flexMessage.test.ts` |
-| 新增／調整翻譯 provider（Gemini、OpenAI…） | `src/translate/provider.ts`（契約）、`src/translate/providers/*.ts`（adapter）、`src/translate/providerRouter.ts`（選路＋fallback） | `test/translate/provider*.test.ts`、`test/translate/providers/*.test.ts` |
+| 新增／調整翻譯 provider（Gemini、OpenAI、Google Translate 基準對照…） | `src/translate/provider.ts`（契約）、`src/translate/providers/*.ts`（adapter，含 `googleTranslate.ts`）、`src/translate/providerRouter.ts`（選路＋fallback）、`scripts/benchmark-translation.ts`（基準對照，直接呼叫 adapter） | `test/translate/provider*.test.ts`、`test/translate/providers/*.test.ts`、`test/scripts/benchmarkTranslationJudge.test.ts` |
 | Gemini／OpenAI 實際 API 呼叫、prompt | `src/gemini/client.ts`、`src/gemini/prompt.ts`、`src/openai/client.ts` | `test/gemini/*.test.ts`、`test/openai/client.test.ts` |
 | 常用短句本地翻譯（免費、不叫模型） | `src/translate/commonPhrases.ts` | `test/translate/commonPhrases.test.ts` |
 | 語言偵測、輸出格式化 | `src/translate/languageDetect.ts`、`src/translate/formatter.ts` | 對應同名 `test/translate/*.test.ts` |
@@ -62,7 +62,7 @@ LINE Platform → POST /webhook (src/routes/webhook.ts)
 
 ## 翻譯 provider 抽象層（一句話版）
 
-`webhook/*Handler.ts` 呼叫 `providerRouter` 依任務（text／audio／photo）取得已設定、支援該任務、且 `caregiverTone: true` 的 provider chain，依序試到第一個成功；`metering.ts` 的預估價與實際計費都透過 router 查各 provider 的 `pricing`，不自行猜測。完整設計與 rejected alternatives 見 TECHNICAL.md「翻譯 provider 抽象層（Issue #52）」。
+`webhook/*Handler.ts` 呼叫 `providerRouter` 依任務（text／audio／photo）取得已設定、支援該任務、且 `caregiverTone: true` 的 provider chain，依序試到第一個成功；`metering.ts` 的預估價與實際計費都透過 router 查各 provider 的 `pricing`，不自行猜測。`google_translate` 已登錄於 `TRANSLATION_PROVIDERS` 供 `scripts/benchmark-translation.ts` 基準對照，但因 `caregiverTone: false`、`pricing: {}` 且未進 `TASK_PROVIDER_ORDER`，不影響正式流量。完整設計與 rejected alternatives 見 TECHNICAL.md「翻譯 provider 抽象層（Issue #52）」。
 
 ## 何時這份地圖不夠用
 
