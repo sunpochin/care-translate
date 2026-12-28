@@ -554,8 +554,8 @@ The application uses a 2-tier environment setup to prevent breaking live family 
 <!-- 本節說明為什麼 Git-tracked 範本與 workflow 的 Worker 名稱必須跟 Cloudflare 上實際部署的 Worker 一致。 -->
 
 - **問題**：實際部署的正式 Worker 是 `bahasa-tw-bot`、staging 是 `bahasa-tw-bot-staging`（由未進版控的 `wrangler.jsonc` 部署；正式 D1 名稱 `bahasa-bot-db` 早就是同一套命名），但 `wrangler.jsonc.example`、`deploy-staging.yml` 與文件寫的是 `indo-tw-translate-bot`／`indo-tw-translate-bot-staging`。CI 從範本產生 `wrangler.jsonc` 後執行 `wrangler deploy --env staging`，wrangler 找不到同名 Worker 時會把它當成新 Worker 建立（沒有 secrets、沒有 LINE webhook；或卡在 `secrets.required` 而失敗）——兩種結果都不會更新真正在跑的舊 Worker，前者還會讓部署看起來成功、實際上線上沒變。`wrangler tail <name>` 等文件指令也會指向不存在的 Worker。
-- **決策**：範本頂層 `name` 改為 `bahasa-tw-bot`、`env.staging.name` 改為 `bahasa-tw-bot-staging`，並同步 workflow 註解、`AGENTS.md`、`README.md` 疑難排解指令、`TODO.md` 與 `docs/ops/staging-data-isolation.md`。Worker 名稱不是密鑰，D1／KV 真實 ID 仍維持 placeholder。
-- **刻意不改**：GitHub repo 名稱、`package.json` 的 `name`、`/health` 回傳的 `service` 標籤、告警訊息前綴與測試用的 `*.example.workers.dev` 網址——它們不是部署目標，改了只會擾動測試與對外連結。`env.staging` 的 `database_name` 也先不動（runbook 建立的是另一個名稱，屬另案）。
+- **決策**：範本頂層 `name` 改為 `bahasa-tw-bot`、`env.staging.name` 與 `env.staging.d1_databases[0].database_name` 改為 `bahasa-tw-bot-staging`，並同步 workflow 註解、`AGENTS.md`、`README.md` 疑難排解指令、`TODO.md` 與 `docs/ops/staging-data-isolation.md`。Worker 名稱不是密鑰，D1／KV 真實 ID 仍維持 placeholder。
+- **刻意不改**：GitHub repo 名稱、`package.json` 的 `name`、`/health` 回傳的 `service` 標籤、告警訊息前綴與測試用的 `*.example.workers.dev` 網址——它們不是部署目標，改了只會擾動測試與對外連結。
 - **GitHub secrets**：`CLOUDFLARE_API_TOKEN`、`STAGING_KV_NAMESPACE_ID`、`STAGING_D1_DATABASE_ID`、`STAGING_PUBLIC_APP_ORIGIN` 目前尚未設定，須由使用者本人新增（清單見 runbook 末段）；在 staging 隔離驗證（runbook 步驟 5）完成前，staging 資料寫入禁令不變。
 - **Rejected alternatives**：
   - _把 Cloudflare 上的 Worker 改名成 `indo-tw-translate-bot*`_：要重設 secrets、LINE webhook URL 與 workers.dev 網址，影響第一線看護，成本遠高於改文字。

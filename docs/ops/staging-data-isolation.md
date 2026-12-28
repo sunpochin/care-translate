@@ -1,6 +1,6 @@
 <!--
-檔案用途：Issue #91 的操作手冊——建立 staging 專屬的 D1 資料庫與 KV namespace，並把驗證結果回填到 wrangler.jsonc。
-所在層：docs/ops，是給人（不是給 agent）照著跑的一次性建置步驟；跑完之後才會有後續的 wrangler.jsonc 修改 PR。
+檔案用途：Issue #91 的操作手冊——建立 staging 專屬的 D1 資料庫與 KV namespace，並說明如何填入未進版控的 wrangler.jsonc 與 GitHub secrets。
+所在層：docs/ops，是給人（不是給 agent）照著跑的一次性建置步驟；使用者完成填入與步驟 5 驗證後，再由 agent 更新文件解除禁令。
 主要關聯：wrangler.jsonc 的 env.staging、src/db/schema.sql、AGENTS.md 與 docs/payment/newebpay-prepaid.md 裡「staging 不得驗證資料變更」的禁令。
 -->
 
@@ -8,7 +8,7 @@
 
 ## 為什麼需要這份手冊
 
-建立 Cloudflare D1 與 KV namespace 需要帳號層級的 Cloudflare 權限，agent 沒有這個權限，也不應該取得（會需要一組能操作帳號資源的 API token）。這份手冊把 Issue #91 Scope 1-2 步要跑的指令寫清楚，跑完後把兩個 ID 交給 agent，由 agent 完成 Scope 3-6 剩下的部分（把 `wrangler.jsonc` 裡的 placeholder 換成真實 ID、解除 `AGENTS.md`／`TECHNICAL.md`／付款 runbook 裡的禁令）。
+建立 Cloudflare D1 與 KV namespace 需要帳號層級的 Cloudflare 權限，agent 沒有這個權限，也不應該取得（會需要一組能操作帳號資源的 API token）。這份手冊把 Issue #91 Scope 1-2 步要跑的指令寫清楚；因 `wrangler.jsonc` 不進版控，跑完後請使用者自行把兩個真實 ID 填入本機 `wrangler.jsonc` 與 GitHub Secrets（不要貼給 agent、Issue 或 PR），待完成步驟 5 驗證後，再由 agent 更新 `AGENTS.md`／`TECHNICAL.md`／付款 runbook 解除禁令。
 
 `wrangler.jsonc.example` 的 `env.staging` 使用明顯打不通的 placeholder（`<YOUR_STAGING_D1_DATABASE_ID>`／`<YOUR_STAGING_KV_NAMESPACE_ID>`），不再是「跟正式環境共用同一個 ID」——這讓**之後任何一次** `wrangler deploy --env staging` 在你完成下面步驟並填入未進版控的 `wrangler.jsonc`（或 GitHub Secrets）之前直接失敗，不會有新的部署把資料悄悄寫進正式庫。
 
