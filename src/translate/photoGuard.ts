@@ -178,7 +178,7 @@ const CHINESE_LEADING_DECIMAL_PATTERN = new RegExp(
 // 一併納入異常多分隔／全形分隔前導（1,000.5／1.2.3／1.5..2／1．5／1，000）與異常尾段（1點二點三／又／分之／0 點五十）以便原子遮罩，
 // 必須於純阿拉伯與純中文擷取之前先處理，否則會漏出 0／1 或放行 10×–100× 過量「5」「50」。
 const MIXED_ARABIC_CHINESE_DECIMAL_PATTERN = new RegExp(
-  `(?<![\\d０-９])(?<![\\d０-９][.,．，])([\\d０-９]+(?:[.,．，]+[\\d０-９]+)*)\\s*[點点]\\s*([${CHINESE_NUMERAL_CHARS}]+(?:\\s*(?:[點点]|分\\s*之|又)\\s*[${CHINESE_NUMERAL_CHARS}]+)*)(?:[ \\t]*([%％‰]|persen(?![a-zA-Z])))?`,
+  `(?<![\\d０-９])(?<![\\d０-９][.,．，]+)([\\d０-９]+(?:[.,．，]+[\\d０-９]+)*)\\s*[點点]\\s*([${CHINESE_NUMERAL_CHARS}]+(?:\\s*(?:[點点]|分\\s*之|又)\\s*[${CHINESE_NUMERAL_CHARS}]+)*)(?:[ \\t]*([%％‰]|persen(?![a-zA-Z])))?`,
   "gi"
 )
 // 排除「分鐘」（時長）與「分次／分散／分開／分配／分劑／分別／分包／分組／分兩次」等給藥分割詞，避免「1 點五分次／分包」誤判為鐘點。
@@ -407,7 +407,8 @@ const tryExtractClockTimeKeys = (token: string, before: string, after: string): 
   // 後方緊接連續量測單位（如「一點五毫克」「一點二五 mg」）時必為小數劑量，絕不可拆成鐘點＋整數（否則 1.25 會放行 25）。
   if (CONTINUOUS_DOSE_UNIT_AFTER_PATTERN.test(after)) return null
 
-  // 排除「分鐘」（時長）與「分次／分散／分開」等給藥方式，避免「睡前一點五分鐘」或「一點五分次」被誤拆成鐘點。
+  // 排除「分鐘」（時長）與「分次／分散／分開／分包／分兩次」等給藥分割詞，避免「早上一點二分包／分兩次」誤拆成鐘點。
+  if (SPLIT_DOSE_AFTER_PATTERN.test(after)) return null
   const hasMinuteSuffix = MINUTE_SUFFIX_AFTER_PATTERN.test(after)
   // 沒有「分」字時，兩位以上尾段（如「一點二五」）與「一點五／兩點五」（中文口語 8:05 會說八點零五而非八點五）
   // 應交回小數解析器處理，避免「早上一點五單位／顆／湯匙／ug」被誤拆成鐘點並放行 3.3× 過量劑量「5」。
@@ -447,9 +448,10 @@ const extractMixedArabicChineseDecimals = (text: string): { keys: string[]; rema
       // 複合尾段（如「1點二點三」「1點二又二分之一」「0點五分之二」「0 點五十」），或多位數含口語「兩／两」（如「0 點兩三」），
       // 整段遮罩並採 fail-closed 不吐出任何子數字，避免後續規則誤撈或捏造 5／50／0.3／2.1。
       const prevChar = offset > 0 ? (source[offset - 1] ?? "") : ""
+      const prev2Char = offset > 1 ? (source[offset - 2] ?? "") : ""
       const isBareLeadingDot =
         (prevChar === "." || prevChar === "．") &&
-        (offset < 2 || /\s/.test(source[offset - 2] ?? ""))
+        (offset < 2 || /[\s.,．，、。：；！？!?;:()（）「」『』[\]{}\-—–a-zA-Z]/.test(prev2Char))
       if (
         isBareLeadingDot ||
         getPrecedingConnectorKind(source, offset) === "fraction_or_mixed" ||

@@ -932,6 +932,8 @@ describe("photoGuard（Issue #72）", () => {
     applyPhotoGuard(buildText("一顆半".repeat(10_000), "1.5", "1.5", "無"), FALLBACK)
     applyPhotoGuard(buildText("一點二 ".repeat(8_000), "1.2", "1.2", "無"), FALLBACK)
     applyPhotoGuard(buildText("休息 一下 ".repeat(8_000), "1", "1", "無"), FALLBACK)
+    applyPhotoGuard(buildText("1..2..".repeat(4_000), "1", "1", "無"), FALLBACK)
+    applyPhotoGuard(buildText("1..".repeat(4_000), "1", "1", "無"), FALLBACK)
     expect(Date.now() - start).toBeLessThan(1_000)
   })
 
@@ -967,6 +969,8 @@ describe("photoGuard（Issue #72）", () => {
       ["1 點五 分兩次", "1.5", "1"],
       ["1 點二 分包", "1.2", "1"],
       ["早上 1 點二 分兩次", "1.2", "1"],
+      ["早上一點二分包", "1.2", "1"],
+      ["早上一點二分兩次", "1.2", "1"],
       ["1 點五 persen", "1.5%", "1.5"],
       ["0 點五 persen", "0.5%", "0.5"],
       ["早上 1 點二 persen", "1.2%", "1"],
@@ -1083,7 +1087,10 @@ describe("photoGuard（Issue #72）", () => {
       ["四 分之 點二五 瓶", "25"],
       ["一又 點五 瓶", "5"],
       [".5 點五毫克", "5 mg"],
-      ["．0 點五毫克", "5 mg"]
+      ["．0 點五毫克", "5 mg"],
+      [",.5 點五毫克", "5.5 mg"],
+      ["，.5 點五毫克", "5.5 mg"],
+      ["a.5 點五毫克", "5.5 mg"]
     ] as const) {
       expect(
         applyPhotoGuard(buildText(src, bad, bad, "無"), FALLBACK).failureType,
