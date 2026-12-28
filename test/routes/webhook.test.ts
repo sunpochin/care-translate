@@ -644,4 +644,109 @@ describe("POST /webhook 路由與授權", () => {
       expectTranslatedWithoutHint(await sendText({ type: "user", userId: "U-allowed-only" }))
     })
   })
+
+  it("returns 400 and logs webhook_invalid_json for malformed JSON after valid signature", async () => {
+    const consoleSpy = vi.spyOn(console, "log").mockImplementation(() => undefined)
+    const rawBody = "{broken-json"
+    const signature = await signBody(rawBody)
+
+    const response = await app.request(
+      "/webhook",
+      {
+        method: "POST",
+        headers: { "x-line-signature": signature, "Content-Type": "application/json" },
+        body: rawBody
+      },
+      TEST_ENV
+    )
+
+    expect(response.status).toBe(400)
+    expect(await response.text()).toBe("invalid json")
+    const logged = consoleSpy.mock.calls.map((c) => String(c[0])).join("\n")
+    expect(logged).toContain("webhook_invalid_json")
+    consoleSpy.mockRestore()
+  })
+
+  it("returns 400 and logs webhook_invalid_body when JSON lacks events array", async () => {
+    const consoleSpy = vi.spyOn(console, "log").mockImplementation(() => undefined)
+    const rawBody = JSON.stringify({ destination: "x" })
+    const signature = await signBody(rawBody)
+
+    const response = await app.request(
+      "/webhook",
+      {
+        method: "POST",
+        headers: { "x-line-signature": signature, "Content-Type": "application/json" },
+        body: rawBody
+      },
+      TEST_ENV
+    )
+
+    expect(response.status).toBe(400)
+    expect(await response.text()).toBe("invalid body")
+    const logged = consoleSpy.mock.calls.map((c) => String(c[0])).join("\n")
+    expect(logged).toContain("webhook_invalid_body")
+    consoleSpy.mockRestore()
+  })
+
+  it("processes a redelivered webhookEventId only once when BOT_KV is configured", async () => {
+    const store = new Map<string, string>()
+    const kv = {
+      get: vi.fn(async (k: string) => store.get(k) ?? null),
+      put: vi.fn(async (k: string, v: string) => {
+        store.set(k, v)
+      })
+    } as unknown as KVNamespace
+
+    const fetchSpy = vi.fn().mockImplementation((url: string) => {
+      if (url.includes("generativelanguage.googleapis.com")) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ candidates: [{ content: { parts: [{ text: "halo" }] } }] })
+        })
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) })
+    })
+    vi.stubGlobal("fetch", fetchSpy)
+
+    const sendEvent = async (isRedelivery: boolean) => {
+      const { ctx, waitForBackgroundTasks } = createExecutionContext()
+      const rawBody = JSON.stringify({
+        destination: "x",
+        events: [
+          {
+            type: "message",
+            replyToken: isRedelivery ? "reply-2" : "reply-1",
+            webhookEventId: "evt-redelivery-1",
+            deliveryContext: { isRedelivery },
+            source: { type: "user", userId: "U1" },
+            message: { type: "text", id: "m1", text: "阿嬤今天吃藥了嗎" }
+          }
+        ]
+      })
+      const response = await app.request(
+        "/webhook",
+        {
+          method: "POST",
+          headers: {
+            "x-line-signature": await signBody(rawBody),
+            "Content-Type": "application/json"
+          },
+          body: rawBody
+        },
+        { ...TEST_ENV, BOT_KV: kv },
+        ctx
+      )
+      expect(response.status).toBe(200)
+      await waitForBackgroundTasks()
+    }
+
+    await sendEvent(false)
+    await sendEvent(true)
+
+    const geminiCalls = fetchSpy.mock.calls.filter((call) =>
+      (call[0] as string).includes("generativelanguage.googleapis.com")
+    )
+    expect(geminiCalls).toHaveLength(1)
+  })
 })

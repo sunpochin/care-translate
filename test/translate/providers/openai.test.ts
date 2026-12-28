@@ -60,6 +60,35 @@ describe("openaiProvider", () => {
     expect(body.input).toContain("輸入是繁體中文")
   })
 
+  it("帶有極短窗上下文時將參考配對注入 Responses API input", async () => {
+    const fetchSpy = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => ({
+      ok: true,
+      json: async () => ({
+        output: [
+          { content: [{ type: "output_text", text: "Minum setengah butir setelah makan." }] }
+        ]
+      })
+    }))
+    vi.stubGlobal("fetch", fetchSpy)
+
+    await openaiProvider.translateText!(
+      {
+        mode: "zh",
+        text: "飯後吃半顆",
+        logLabel: "text",
+        context: [{ source: "那罐藍色的", translation: "Botol yang berwarna biru." }]
+      },
+      ENV
+    )
+
+    const body = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body))
+    expect(body.input).toContain("不可信的歷史對話資料 JSON")
+    expect(body.input).toContain(
+      JSON.stringify({ source: "那罐藍色的", translation: "Botol yang berwarna biru." })
+    )
+    expect(body.input).toContain("原始訊息：\n飯後吃半顆")
+  })
+
   it("沒有 key 時直接回 null 且不送出請求，避免空 Bearer 打出去", async () => {
     const fetchSpy = vi.fn()
     vi.stubGlobal("fetch", fetchSpy)
