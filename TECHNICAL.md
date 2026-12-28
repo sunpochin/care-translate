@@ -338,6 +338,15 @@ LINE access token 過期時，翻譯與告警推播會「一起」失敗，而�
 - 逐段印出 pass/fail（轉錄 → 語言判斷 → 翻譯），任何一段失敗就停在那一段，方便一眼看出退化在哪個環節；有一項失敗，最終 exit code 就非零。
 - 腳本是純 Node 環境（讀本機檔案、`process.env`），跟 `src/`／`test/` 的 Cloudflare Workers 型別環境不同，因此用獨立的 `tsconfig.scripts.json`（只載入 `@types/node`，不載入 `@cloudflare/workers-types`／`vitest/globals`）typecheck，`npm run typecheck` 會依序跑兩次 `tsc --noEmit`。
 
+## 手動驗證腳本：scripts/verify-photo.ts
+
+照片辨識的單元測試（`test/webhook/photoHandler.test.ts`、`test/translate/photoGuard.test.ts`）使用假位元組與 mock 回應，抓不到真實視覺模型漏讀劑量、破壞四段格式或對模糊照片猜測／捏造藥名的行為退化。比照 `scripts/verify-audio.ts` 補上這層手動回歸驗證：
+
+- **直接匯入 `src/` 現有模組**：使用 `buildPhotoTranslationPrompt`（`src/gemini/prompt.ts`）、`callGemini`（`src/gemini/client.ts`）、`OUTPUT_TOKEN_BUDGET.photo`（`src/translate/provider.ts`）與 `applyPhotoGuard`（`src/translate/photoGuard.ts`），刻意繞過 `providerRouter.ts` 以單獨檢查 Gemini 視覺辨識退化；模型讀 `GEMINI_PHOTO_MODEL ?? GEMINI_MODEL`（對齊 `src/translate/providers/gemini.ts`）。
+- **合成零個資圖片 fixture（`scripts/fixtures/photo/`）**：以 macOS 內建 `swift`（`generate.swift`，AppKit + CoreImage）生成三張 100% 虛構 PNG（`prescription-zh.png` 繁體中文假藥袋含整數與小數劑量 `500mg`/`10mg`/`0.5 顆`、`blurry-unreadable.png` 動態＋高斯模糊低對比圖、`caregiver-note.png` 手寫風格中印雙語便條）。
+- **純函式規則獨立抽取（`scripts/verifyPhotoRules.ts`）**：除了複用 `applyPhotoGuard`（擋缺段與「摘要多出／錯數字」），額外檢查 `辨識原文` 與 `中文摘要` 的預期數字不遺漏（涵蓋全形與逗號小數 `0,5`）、`印尼文翻譯` 含拉丁字母，以及模糊圖必須在 `辨識原文` 註明無法辨識、回覆含重拍／對焦提醒且不命中被模糊隱藏的禁猜詞。規則由 `test/scripts/verifyPhotoRules.test.ts` 在 `npm test` 中覆蓋，並直接比對 `buildPhotoTranslationPrompt()` 的標題順序防止靜默漂移。
+- **必須顯式帶 `GEMINI_API_KEY` 才會執行，不進 `npm test` 或 CI**：沒有金鑰時印出用法並以非零 exit code 結束，不靜默跳過或呼叫外部 API。
+
 ## 翻譯品質 benchmark v0（Issue #71）
 
 規格與題庫都在 [`docs/quality/care-translation-benchmark.md`](docs/quality/care-translation-benchmark.md) 與 `scripts/fixtures/benchmark/care-translation-v0.json`（40 句中→印、14 句印→中，全部虛構）。這是 [TODO.md](TODO.md)「翻譯速度」步驟 2 一直缺的前提：在有「哪個翻譯算好」的定義之前，文字 chain「Sol 優先、3 units 對 1 unit」只是憑感覺。跑分腳本由 Issue #73 實作，實際跑分在使用者本機帶 key 執行，不進 CI；這裡只記關鍵決策。
