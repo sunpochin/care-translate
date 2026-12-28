@@ -11,7 +11,8 @@ import type { LanguageMode } from "./languageDetect"
 export type TranslationTask = "text" | "audio" | "photo"
 
 // provider id 會寫進 usage_events.provider 欄位與 log；改名等於改帳本語意，請當成穩定識別碼。
-export type TranslationProviderId = "gemini" | "openai"
+// google_translate 目前僅供基準對照（caregiverTone: false、未進入正式 TASK_PROVIDER_ORDER）。
+export type TranslationProviderId = "gemini" | "openai" | "google_translate"
 
 export interface InlineMedia {
   mimeType: string

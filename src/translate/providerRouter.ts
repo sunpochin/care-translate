@@ -18,15 +18,19 @@ import {
   type TranslationTask
 } from "./provider"
 import { geminiProvider } from "./providers/gemini"
+import { googleTranslateProvider } from "./providers/googleTranslate"
 import { openaiProvider } from "./providers/openai"
 
-// 新 provider 只要實作契約後加進這裡與 TASK_PROVIDER_ORDER；metering 與 webhook 都不用改。
+// 新 provider 實作契約後加進這裡；只有完成照護語氣能力與定價評估者，才應加入下方 TASK_PROVIDER_ORDER。
 export const TRANSLATION_PROVIDERS: readonly TranslationProvider[] = [
   openaiProvider,
-  geminiProvider
+  geminiProvider,
+  googleTranslateProvider
 ]
 
 // 每種任務的優先順序，順序即 fallback 順序。文字有 key 時先走 Sol（品質優先，失敗回 Gemini），語音與照片只有 Gemini 支援。
+// google_translate 刻意先不放進這裡（步驟 2 僅供 benchmark 對照）：避免設定 GOOGLE_TRANSLATE_API_KEY 時
+// 每則真實訊息都印出 translation_provider_skipped 噪音；待步驟 3 補上語氣後處理與定價後再明確納入。
 // 語音的「翻譯逐字稿」步驟也走 audio 這條 chain 而不是 text：這是沿用原本行為（語音翻譯一律 Gemini），不是新決定；
 // 要改的話請連 audio 的計價一起重新評估，因為語音是以整個任務、而不是以步驟計費。
 const TASK_PROVIDER_ORDER: Record<TranslationTask, TranslationProviderId[]> = {
