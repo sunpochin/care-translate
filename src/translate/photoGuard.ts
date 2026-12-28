@@ -133,10 +133,10 @@ const CHINESE_SECTION_UNITS: Record<string, number> = {
   亿: 100_000_000
 }
 const CHINESE_NUMERAL_CHARS = "零〇一二兩两三四五六七八九十百千萬万億亿"
-// 把「點／点」「分之」「又」以及「萬／億」連在一起擷取，避免「零點五」被拆成 0 與 5、
-// 「四分之一」被拆成 4 與 1、「一萬」只抓到 1，否則模型漏看小數／分數寫成整數劑量時會被誤判為已在原文出現而放行。
+// 把「點／点」「分之」「又」以及「萬／億」連在一起擷取（允許 OCR 在符號前後或「分之」之間插入空白／換行），
+// 避免「零點 五」「四分之 一」「一又 二分之一」被拆成 0、5、4、1 等子數字放行倍數劑量錯誤。
 const CHINESE_NUMERAL_TOKEN_PATTERN = new RegExp(
-  `[${CHINESE_NUMERAL_CHARS}]+(?:(?:[點点]|分之|又)[${CHINESE_NUMERAL_CHARS}]+)*`,
+  `[${CHINESE_NUMERAL_CHARS}]+(?:\\s*(?:[點点]|分\\s*之|又)\\s*[${CHINESE_NUMERAL_CHARS}]+)*`,
   "g"
 )
 // 「一顆半」「兩湯匙半」「一個半小時」裡的整數部分被後面的「半」加上了 0.5，必須先整段抽出並遮掉原字，
@@ -255,9 +255,11 @@ const parseChineseFraction = (raw: string): number | null => {
 }
 
 const parseChineseNumeralToken = (raw: string): number | null => {
-  if (raw.includes("又")) {
+  // 先壓掉 OCR 在複合中文數字（「零點 五」「四分之 一」「一又 二分之 一」）裡插入的空白與換行。
+  const compact = raw.replace(/\s+/g, "")
+  if (compact.includes("又")) {
     // 帶分數（如「一又二分之一」→ 1.5）：整數部分不能再含小數點或分數，不合法組合一律排除不拆出子元件。
-    const mixedParts = raw.split("又")
+    const mixedParts = compact.split("又")
     if (mixedParts.length !== 2) return null
     const [wholeRaw = "", fractionRaw = ""] = mixedParts
     if (wholeRaw.length === 0 || /[點点]|分之/.test(wholeRaw)) return null
@@ -266,8 +268,8 @@ const parseChineseNumeralToken = (raw: string): number | null => {
     if (whole === null || fraction === null) return null
     return whole + fraction
   }
-  if (raw.includes("分之")) return parseChineseFraction(raw)
-  return parseSimpleChineseDecimalOrInt(raw)
+  if (compact.includes("分之")) return parseChineseFraction(compact)
+  return parseSimpleChineseDecimalOrInt(compact)
 }
 
 const extractChineseNumerals = (text: string): number[] => {
@@ -275,12 +277,12 @@ const extractChineseNumerals = (text: string): number[] => {
   let remaining = text
 
   // 1. 先抽出「<整數><量詞>半」（如「一顆半」→ 1.5、「兩湯匙半」→ 2.5、「一個半小時」→ 1.5），避免整數被單獨拆出。
-  // 若前面緊接「點／点／分之／又」，代表這段是中文小數、分數或帶分數的尾段（如「零點五顆半小時」），
+  // 若前面緊接「點／点／分之／又」（允許中間有空白），代表這段是中文小數、分數或帶分數的尾段（如「零點 五顆 半小時」），
   // 不得從中截出整數部分而漏掉小數點或分數。
   remaining = remaining.replace(
     CHINESE_UNIT_PLUS_HALF_PATTERN,
     (full, numRaw: string, offset: number, source: string) => {
-      if (/(?:[點点]|分之|又)$/.test(source.slice(0, offset))) {
+      if (/(?:[點点]|分\s*之|又)\s*$/.test(source.slice(0, offset))) {
         return full
       }
       const base = parseSimpleChineseDecimalOrInt(numRaw)
@@ -295,7 +297,7 @@ const extractChineseNumerals = (text: string): number[] => {
   remaining = remaining.replace(
     CHINESE_DIRECT_HALF_PATTERN,
     (full, numRaw: string, offset: number, source: string) => {
-      if (/(?:[點点]|分之|又)$/.test(source.slice(0, offset))) {
+      if (/(?:[點点]|分\s*之|又)\s*$/.test(source.slice(0, offset))) {
         return full
       }
       if (numRaw === "一") {

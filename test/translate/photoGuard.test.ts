@@ -464,4 +464,29 @@ describe("photoGuard（Issue #72）", () => {
       expect(res.mismatchedSections, c.raw).toEqual(["summary", "translation"])
     }
   })
+
+  it("OCR 在中文小數／分數／帶分數中插入空白或換行時，仍應完整解析而不得漏出整數元件", () => {
+    const compoundWhitespaceLeaks = [
+      { raw: "每次零點 五毫克", trans: "5 mg sekali minum", sum: "每次 5 毫克" },
+      { raw: "每次零\n點 五毫克", trans: "5 mg sekali minum", sum: "每次 5 毫克" },
+      { raw: "每次四分之 一顆", trans: "1 tablet sekali minum", sum: "每次 1 顆" },
+      { raw: "每次四 分 之 一顆", trans: "1 tablet sekali minum", sum: "每次 1 顆" },
+      { raw: "每次一又 二分之 一顆", trans: "2 tablet sekali minum", sum: "每次 2 顆" },
+      { raw: "每次零點 五 顆 半小時前吃", trans: "5 tablet", sum: "每次 5 顆" }
+    ]
+    for (const c of compoundWhitespaceLeaks) {
+      const res = applyPhotoGuard(buildText(c.raw, c.trans, c.sum, "無"), FALLBACK)
+      expect(res.failureType, c.raw).toBe("number_mismatch")
+      expect(res.mismatchedSections, c.raw).toEqual(["summary", "translation"])
+    }
+
+    const validCompoundWhitespace = [
+      buildText("每次零點 五毫克", "0.5 mg sekali minum", "每次 0.5 毫克", "無"),
+      buildText("每次四分之 一顆", "0.25 tablet sekali minum", "每次 0.25 顆", "無"),
+      buildText("每次一又 二分之 一顆", "1.5 tablet sekali minum", "每次 1.5 顆", "無")
+    ]
+    for (const valid of validCompoundWhitespace) {
+      expect(applyPhotoGuard(valid, FALLBACK).failureType, valid).toBeUndefined()
+    }
+  })
 })
