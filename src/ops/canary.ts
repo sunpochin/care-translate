@@ -7,7 +7,7 @@
 import type { Env } from "../config/env"
 import { getCanaryFailureThreshold, isCanaryEnabled } from "../config/env"
 import { safeLog } from "../privacy/logGuard"
-import { sendAlert } from "../ops/alert"
+import { sendAlert, hasAlertChannel } from "../ops/alert"
 import type { ProviderFailure, ProviderFailureKind } from "../translate/provider"
 import { resolveProviderChain, runTextTranslation } from "../translate/providerRouter"
 
@@ -36,7 +36,28 @@ export const CANARY_RETRY_DELAY_MS = 2_000
 // 設 24 小時 TTL：一來避免恢復時的刪除漏跑導致永遠靜音，二來長時間故障時每天仍會再提醒一次。
 export const CANARY_STATE_TTL_SECONDS = 86_400
 
-export type CanaryFailureKind = ProviderFailureKind | "unknown"
+export type CanaryFailureKind = "transient" | "permanent" | "output_invalid" | "unknown"
+
+const mapProviderFailureKind = (kind?: ProviderFailureKind): CanaryFailureKind => {
+  switch (kind) {
+    case "timeout":
+    case "rate_limit":
+    case "service_unavailable":
+    case "transient_http":
+    case "fetch_error":
+    case "circuit_open":
+    case "thrown":
+      return "transient"
+    case "truncated":
+    case "empty":
+      return "output_invalid"
+    case "api_error":
+    case "not_configured":
+      return "permanent"
+    default:
+      return "unknown"
+  }
+}
 
 export type CanaryResult = { healthy: true } | { healthy: false; reason: string }
 
@@ -150,7 +171,10 @@ const parseCanaryState = (
 }
 
 const loadCanaryState = async (env: Env, threshold: number): Promise<LoadedCanaryState> => {
-  if (!env.BOT_KV) return { state: null, unavailable: true, hasStoredValue: false }
+  if (!env.BOT_KV) {
+    safeLog({ type: "canary_state_read_failed", detail: "kv_unbound" })
+    return { state: null, unavailable: true, hasStoredValue: false }
+  }
   try {
     const raw = await env.BOT_KV.get(CANARY_STATE_KEY)
     if (raw === null) return { state: null, unavailable: false, hasStoredValue: false }
@@ -190,17 +214,27 @@ const classifyProviderFailures = (
     return { healthy: false, kind: "unknown", reason: "provider_chain_failed" }
   }
 
-  const detail = failures.map((failure) => `${failure.providerId}:${failure.reason}`).join(",")
-  // 只要鏈內至少一家是暫時性錯誤，就保守視為 transient：避免備援家設定失效（例如 401）
-  // 在主provider 偶發 429 的瞬間被升級成設定錯誤立即告警。
-  if (failures.some((failure) => failure.kind === "transient")) {
+  const mappedKinds = failures.map((failure) => mapProviderFailureKind(failure.kind))
+  const detail = failures
+    .map((failure) => `${failure.providerId}:${failure.kind ?? "unknown"}`)
+    .join(",")
+  // 只要鏈內至少一家是暫時性或不明錯誤，就保守套用跨輪門檻：避免備援家設定失效（例如 401）
+  // 在主 provider 偶發 429 或未知狀態的瞬間被升級成設定錯誤立即告警。
+  if (mappedKinds.some((kind) => kind === "transient")) {
     return {
       healthy: false,
       kind: "transient",
       reason: `provider_chain_failed:transient:${detail}`
     }
   }
-  if (failures.every((failure) => failure.kind === "output_invalid")) {
+  if (mappedKinds.some((kind) => kind === "unknown")) {
+    return {
+      healthy: false,
+      kind: "unknown",
+      reason: `provider_chain_failed:unknown:${detail}`
+    }
+  }
+  if (mappedKinds.every((kind) => kind === "output_invalid")) {
     return {
       healthy: false,
       kind: "output_invalid",
@@ -252,7 +286,8 @@ export const runTranslationCanary = async (
   }
 
   // 告警管道沒設定的話，金絲雀再準也沒人收得到——這本身就是要修的維運缺口，明確記一筆。
-  if (!env.ALERT_LINE_USER_ID) safeLog({ type: "canary_alert_channel_unconfigured" })
+  // LINE 與備援 webhook 任一有設就算有管道；只看 ALERT_LINE_USER_ID 會在「只設 webhook」時誤報缺口。
+  if (!hasAlertChannel(env)) safeLog({ type: "canary_alert_channel_unconfigured" })
 
   safeLog({ type: "canary_start", detail: "text_translation" })
 

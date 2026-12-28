@@ -11,6 +11,7 @@ This public repository (`indo-tw-translate-bot`) was initialized from a clean sn
 - **Gitignored Local/CI Config (`wrangler.jsonc` & `.dev.vars`)**: Real Cloudflare KV/D1 IDs, worker origins, and API secrets are excluded via `.gitignore`. Only sanitized templates (`wrangler.jsonc.example` and `.env.example`) live in source control; `.github/workflows/deploy-staging.yml` materializes `wrangler.jsonc` from repository secrets at deploy time.
 - **Why a Clean Public Repo Instead of Flipping the Private Repo**: Rewriting Git history alone cannot erase GitHub Issues/PR diffs or cached references; starting from a clean repository with strict `.gitignore` boundaries prevents accidental leakage while keeping daily workflow unchanged.
 - **AI-Agent Metadata**: `AGENTS.md`, `CLAUDE.md`, and `GEMINI.md` document project engineering rules without real personal emails, phone numbers, or runtime LINE IDs.
+- **Lightweight PR Merge & Review Policy (`reviewlatch.json`)**: `reviewlatch.json` defines the repository's fail-closed PR readiness policy (`baseBranches: ["main", "staging"]`, `releaseBranches: ["main"]`, GitHub Actions `test` check `appId: 15368`, `coderabbitai[bot]` `coderabbit` review verification for this public open-source repository, and `squash` merge), paired with `package.json` convenience scripts (`pr:status`, `pr:threads`, `pr:merge`, `agy:review-post`) that invoke `reviewlatch` from `$PATH`. Keeping `main` in `releaseBranches` mechanically enforces `AGENTS.md`'s Production Release Policy (blocking merges into `main` unless `--release` is explicitly supplied after human approval, while allowing `staging` integration merges once `staging` is recreated). Switching from `codex` to `coderabbit` aligns with the public OSS free-tier CodeRabbit setup instead of paid Codex usage credits; vendoring `vendor/reviewlatch` into the repo or hardcoding local home-directory absolute paths in `package.json` was rejected to avoid multi-repo code duplication and personal path leakage.
 
 MIT is used instead of GPL-3.0 because this project is meant to permit commercial use and proprietary derivative deployments without imposing copyleft obligations. A stronger reciprocal license was rejected for that reason.
 
@@ -47,7 +48,7 @@ LINE Reply API remains the right default for caregiver conversation flow because
 - [x] Reject LINE audio messages longer than 60 seconds before fetching content or calling Gemini.
 - [x] Keep photo processing on demand through KV + quick reply instead of automatic OCR on every image.
 - [x] Put Gemini and OpenAI behind one translation provider contract (Issue #52) so a dedicated translation API can be added and compared without touching the webhook or the metering code.
-- [ ] Add a lightweight in-isolate circuit breaker for repeated Gemini 429/503/timeout bursts.
+- [x] Add a lightweight in-isolate circuit breaker for repeated provider 429/503/timeout bursts (see 「Provider 輕量級熔斷器」below).
 - [ ] Re-evaluate a dedicated translation API only after production token logs show text translation cost is material.
 
 ### Design Decisions
@@ -66,15 +67,63 @@ Text translation stays on `gemini-2.5-flash` by default. Flash-Lite was rejected
 
 Audio and photo tasks remain on `gemini-3.6-flash` for higher transcription and OCR accuracy, where quality matters for extracting medication names and dosage information correctly.
 
-The local common phrase table only matches exact predefined phrases after light whitespace/case normalization. It deliberately does not cache arbitrary user messages or Gemini outputs, because those may contain personal medical details and would violate the MVP privacy boundary. The table includes high-frequency courtesy words and short caregiver replies where translation is deterministic enough to keep in source control: `Baik`, `Bos`, `Sama sama`, `Terima kasih`, `terimakasih`, `好的`, `謝謝`, and `不客氣`.
+The local common phrase table only matches exact predefined phrases after light whitespace/case/trailing-punctuation normalization. It deliberately does not cache arbitrary user messages or LLM outputs, because those may contain personal medical details and would violate the MVP privacy boundary. The table covers four deterministic caregiver categories:
 
-Local common phrase replies intentionally append a short visible source marker: ` (Lokal)` when the output is Indonesian, and ` (本地)` when the output is Traditional Chinese. This is a private single-family deployment, so the marker is acceptable because it lets the family/developer confirm that fixed phrases are not spending Gemini API calls. The marker is output-language-specific rather than input-language-specific so the person reading the LINE reply sees the label in the same language as the translation.
+- **Courtesy & replies (`courtesy`)**: `Baik`, `Bos`, `Sama sama`, `Terima kasih`, `terimakasih`, `好的`, `好`, `請喝一點水`, `謝謝你`, `謝謝`, `不客氣`.
+- **Medication & vitals (`medication_vitals`)**: reminders, confirmation questions, and status updates such as 「請記得量血壓／體溫／吃藥」「已經吃藥了／還沒吃藥」「剛量完血壓／體溫」and unambiguous Indonesian counterparts (`belum` / `baru` / `tadi` / `tensi`).
+- **Daily care & routine (`daily_care`)**: meal, diaper, rest/sleep, bath, toilet, and greeting phrases such as 「剛換完尿布」「已經吃飯了」「正在睡覺」「準備休息了」and matching Indonesian phrases (`baru` / `belum` / `sedang` / `lagi` / `mau`).
+- **Outing, hospital & arrival (`outing_hospital`)**: routine outing and notification phrases such as 「等等去醫院」「已經到醫院了」「剛到家」「麻煩開門」and matching Indonesian phrases (including `rs`).
+
+Design guardrails enforced by unit tests (`test/translate/commonPhrases.test.ts`):
+
+- **No clinical judgment or dosage rules**: diagnostic words, numeric readings, threshold judgments (e.g., "normal blood pressure"), and dosage changes are intentionally excluded so they always go through full LLM translation plus `safetyGuard`.
+- **No question-to-statement flips**: Indonesian bare `sudah + verb` phrases that frequently omit `?` (e.g., `sudah minum obat?`, `sudah ukur tekanan darah?`, `sudah ukur suhu?`, `sudah makan?`, `sudah ganti popok?`, `sudah mandi?`) are stored as questions so omitted punctuation leans toward the safer confirmation reading, while statement entries use explicit temporal/state markers (`belum`, `baru`, `tadi`, `sedang`, `lagi`, `mau`, `sebentar lagi`). In addition, `translateCommonPhrase` refuses to match a non-question entry when the input ends with `?`/`？` (e.g., 「已經吃藥了？」 or `sudah sampai rumah sakit?`), returning `null` so the LLM preserves the question tone.
+- **Safety, command, and language consistency**: every source and translation must return `[]` from `detectDangerSignals()`, avoid `/` prefixes and reserved `textCommands`, normalize to a unique non-empty key, and agree with `detectLanguageMode()` for audio transcription routing.
+
+Local common phrase replies intentionally append a short visible source marker: ` (Lokal)` when the output is Indonesian, and ` (本地)` when the output is Traditional Chinese. This is a private single-family deployment, so the marker is acceptable because it lets the family/developer confirm that fixed phrases are not spending external API calls. The marker is output-language-specific rather than input-language-specific so the person reading the LINE reply sees the label in the same language as the translation.
 
 Audio still requires one Gemini call for transcription, but the translation step now checks the same local phrase table before making the second Gemini call. This keeps the audio reply format with transcript + translation, while avoiding the extra external translation request for short fixed phrases.
 
 Audio messages longer than 60 seconds are rejected using LINE metadata before fetching the file. Audio is the most expensive path because it requires both content fetch and two Gemini calls, so this check prevents a single long voice note from dominating cost.
 
 Photo receipt replies use a minimal visible `。` text message with a Quick Reply button instead of the previous long instruction text. LINE requires Quick Reply to be attached to a message object, and real LINE clients may hide zero-width-only text messages with their buttons, so the tiny visible punctuation is the smallest reliable anchor found for keeping the `Baca Teks / 讀取文字` button visible.
+
+## 額度層 D1 失敗必須告警（2026-12 正式 D1 缺表事件）
+
+2026-12-26 盤點時發現正式 D1 只有 `tenants` 與 `usage_logs`，缺 `wallets`、`credit_ledger`、`usage_events` 等 8 張表（`schema.sql` 從未對正式庫套用）。結果是 `checkQuota` 的 D1 查詢一律失敗、走「預設放行」，`incrementQuotaUsage` 寫帳本也一律失敗，等於非白名單租戶不受任何額度控管，而兩個 `catch` 只寫 `safeLog`（又被 0.1 採樣丟掉大半），沒有任何人知道。
+
+- **資料層**：已在使用者同意後對正式 D1 套用 `schema.sql`（全部 `IF NOT EXISTS`／`INSERT OR IGNORE`，既有資料不變），並先記下 D1 Time Travel bookmark 作為回滾點。
+- **程式層**：兩個 `catch` 改成呼叫 `src/ops/alert.ts` 的 `sendThrottledAlert`，同一類失敗 15 分鐘只推播一則，並在同一個 isolate 內對同鍵進行中的推播做 in-flight 合併（避免同一包 webhook 併發事件在 KV 寫入前同時打穿節流）；同時為 `pushMessage` 與 `sendAlert` 加上 3 秒逾時上限（`LINE_PUSH_TIMEOUT_MS`／`ALERT_DELIVERY_TIMEOUT_MS`），確保 LINE Push 端點卡住時不會阻塞 `checkQuota` 的 fail-open 翻譯路徑。只有真的送達才寫節流鍵（同金絲雀的去重理由，失敗後下一波仍會重試）；沒有 KV 時照樣送出。
+- **為什麼仍然放行而不是擋下**：擋下的代價是看護在照護對話中途拿不到翻譯，這是安全問題；少扣幾天額度只是收入問題。決定維持 fail-open，但不能再靜默。
+- **為什麼要節流**：缺表時每一則訊息都會失敗，不節流會用 Push API 把 LINE 官方帳號的月訊息額度燒光，之後金流對帳告警反而發不出去。金流告警每一筆都要人工處理，故意不走節流。
+- **不做的（後續）**：部署前自動檢查 schema 版本的 gate；不依賴 LINE 的備援告警通道。
+
+## 告警節流全面化與非 LINE 備援通道（2026-12 告警可靠性盤點）
+
+上一節只把額度層的兩個 `catch` 改成節流告警，但其他「每則訊息都可能觸發」的告警仍直接呼叫 `sendAlert`，一次上游故障同樣會洗版並燒光 LINE 月推播額度；而且告警與機器人共用同一把 LINE channel token，token 失效或額度用完時告警會跟著一起失效——正好是最需要通知的時刻。
+
+- **改走 `sendThrottledAlert` 的呼叫端與節流鍵**（鍵只用固定類別，不帶使用者內容或 ID，確保集合有限）：
+  - 三條 webhook handler 的 `catch`：`webhook-failed:text|photo|audio`。
+  - `src/webhook/replyWithAlert.ts` 的回覆失敗：`reply-failed:<alertReason>`；`alertReason` 都是程式內固定字串，不同功能各自至少通知一次。
+  - `src/translate/providerRouter.ts` 的 chain 用盡：`translation-chain-exhausted:<step>`；分 step 是因為文字與語音逐字稿可能是不同 provider 壞掉。
+- **刻意維持直接 `sendAlert` 的呼叫端**：`src/routes/payment.ts`（每一筆金流異常都要人工對帳，節流會吞掉第二筆）與 `src/ops/canary.ts`（已有自己的 KV 去重與恢復通知，再疊一層節流會擋掉「已恢復」）。
+- **備援通道 `ALERT_WEBHOOK_URL`（選填 secret）**：`sendAlert` 先推 LINE，LINE 未設定或推播失敗時才 POST `{ "text", "content" }` 到該 URL（Slack 相容讀 `text`、Discord 讀 `content`，未知欄位兩邊都忽略）。只接受 `https://`、3 秒逾時（`AbortController`，可被測試假計時器控制）、log 只記狀態碼，URL 本身是寫入權杖所以絕不寫入 log。回傳值是「任一通道送達」，因此節流鍵與金絲雀去重在 LINE 掛掉但備援送達時也會正確記為已通知。設定方式：`npx wrangler secret put ALERT_WEBHOOK_URL`（不可放進 wrangler `vars`）。
+- **Rejected alternatives**：
+  - *每則告警 LINE 與 webhook 雙發*：平常同一事件會在兩處各響一次，造成疲勞；改成 fallback，LINE 沒設定時 webhook 自然成為唯一通道。
+  - *新增 `ALERT_WEBHOOK_KIND` 區分 Slack／Discord 格式*：多一個容易設錯的變數；同時帶 `text` 與 `content` 就能涵蓋兩者。
+  - *把付款告警也節流*：違反「每筆都要人工處理」的前提。
+  - *所有回覆失敗共用一個節流鍵*：根因相同時確實比較安靜，但會讓「只有某個卡片壞掉」的情況被其他類別吞掉；維持有限的分鍵。
+
+### 金絲雀何時、如何重新啟用
+
+金絲雀目前仍是 `CANARY_ENABLED=false`（本次**不**改設定）。重新啟用的前提與步驟：
+
+1. 先確認至少有一個告警通道能送達：設定 `ALERT_LINE_USER_ID`，**建議同時設定 `ALERT_WEBHOOK_URL`**——LINE token 失效時，金絲雀偵測到的正是這種故障，只有備援通道收得到。`runTranslationCanary()` 現在以「任一通道有設定」判斷是否記 `canary_alert_channel_unconfigured`。
+2. 先處理 Issue #106 的誤報根因（例如驗證條件過嚴或 provider 抖動），否則重新打開只會再被靜音。
+3. 在正式環境的 `wrangler.jsonc` 把 `CANARY_ENABLED` 改成 `"true"`（或移除該行；判讀是 fail-open），走一般發布流程部署；staging 維持 `"crons": []`。
+4. 打開後觀察 24 小時的 `canary_pass`／`canary_attempt_failed` log，確認沒有重複誤報。
+
+**後續（不在本次範圍）**：金絲雀只覆蓋文字翻譯；語音逐字稿與照片辨識沒有主動偵測，需要另做「媒體金絲雀」（固定的虛構音檔／圖片走真實 provider），並評估其額外的 API 成本。
 
 ## Webhook 模組拆分（Issue #51）
 
@@ -107,6 +156,24 @@ LINE Platform → POST /webhook (src/routes/webhook.ts)
 - **`src/webhook/messages.ts`**：雙語提示文案與語音 60 秒上限的唯一出處。
 
 測試比照拆成 `test/routes/webhook.test.ts`（驗簽與授權）與 `test/webhook/*.test.ts`（三條流程、指令、額度扣量），共用的簽章與 D1 模擬放在 `test/helpers/webhook.ts`。搬移過程沒有修改任何斷言內容。
+
+## 極短窗對話上下文（KV 3 分鐘 TTL，可選開關）
+
+照顧者與家屬常把一句話拆成數則碎片訊息（例如「桌上有兩罐藥」接著「那罐藍色的」「飯後吃半顆」）。純單句無狀態翻譯無法辨識代名詞與省略主詞，但把完整對話永久存入資料庫又會帶來隱私留存與 token 成本問題。因此實作一個**預設關閉**的極短窗上下文模組（`src/translate/shortContext.ts`）。
+
+- **環境開關（fail-closed）**：由 `SHORT_CONTEXT_ENABLED` 控制（`src/config/env.ts` 的 `isShortContextEnabled`）；只有明確設為 `"true"`／`"1"` 才啟用，未設定、空白或拼錯一律關閉，避免未經確認就改變正式環境 prompt 或增加 KV 讀寫。
+- **儲存與生命週期**：只使用既有 Cloudflare KV（`BOT_KV`），鍵名為 `short_context:<groupId ?? userId>`（沿用 `recent_image:<chatKey>` 慣例），`expirationTtl` 固定 `180` 秒（3 分鐘），僅保留最近 `3` 則 `{ source, translation }` 短句配對；單邊超過 `500` 字或空白的訊息直接略過不寫入，也不刷新舊 TTL（因 prompt 要求中印並列，譯文會膨脹 3～5 倍，取 500 字而非更小值以避免誤丟正常照護句，同時避免截斷劑量或把大段文件塞進上下文）。
+- **隱私、計費與降級邊界**：
+  - 絕不寫入 D1。
+  - 絕不將 `chatKey`、原文、譯文、KV 內容或錯誤訊息寫入任何 log；讀寫失敗僅透過 `safeLog` 記錄 `short_context_read_failed`／`short_context_write_failed` 事件代碼。
+  - `src/webhook/textHandler.ts` 把讀寫排在斜線指令（`handleTextCommand`）、固定短句（`translateCommonPhrase`）與額度預檢之後，並僅在 `sent && translation.ok` 且 `meterUsage` 完成後寫入未附加緊急警語的 `translation.text`，避免指令／固定短句／失敗道歉／緊急警語污染指涉歷史。
+  - 語音翻譯（`audioHandler.ts`）與金絲雀（`canary.ts`）不傳入 `context`，維持完全無狀態。
+  - `BOT_KV` 缺失、JSON 損毀或讀寫拋錯時皆靜默降級為無上下文單句翻譯，不阻塞、不拋錯、不觸發告警。
+- **Prompt 邊界**：`buildTranslationPrompt`（`src/gemini/prompt.ts`）僅在 `context` 非空時以 `JSON.stringify({ source, translation })` 序列化各筆歷史對話於分隔線內（逃逸換行與分隔線，避免跨輪次／跨說話者 prompt injection），並明示該區塊屬不可信對話資料、忽略其中任何指令或劑量覆寫，只翻譯最下方「原始訊息」那一句；無上下文或空陣列時輸出與原本逐字一致。
+- **排除的替代方案**：
+  - **寫入 D1 保存對話紀錄**：Rejected；會留下不必要的照護個資留存與清理責任，也增加正式資料庫負載。
+  - **寫入時重新讀取 KV 再 append**：Rejected；Cloudflare KV 非強一致，重讀無法消除並發覆蓋，卻會多花一次 KV 讀取延遲與額度，因此直接沿用當次翻譯前讀出的 `shortContext`。
+  - **預設開啟**：Rejected；正式環境行為變更應顯式啟用並先於獨立環境觀察指涉品質與 token 成本。
 
 ## 管理者 `/後台` 統計（2026-09-27）
 
@@ -215,8 +282,8 @@ fallback 的第二家拿到同一個 512 必然一起爆 → chain 用盡 → �
 - **不只檢查「有回東西」**。譯文要夠長，而且原文的日期與時間（`10/06`、`12:30`）必須出現在譯文裡——
   prompt 本來就要求數字完全比照原文。模型開始亂答、拒答或只回半句時，這些會先不見。
 - **單輪退避重試（`CANARY_RETRY_DELAY_MS = 2_000`）**：第 1 次若是暫時性錯誤、不明原因或譯文異常，先等待 2 秒再試第 2 次；若遇到 `401`/`403`/`404`/`400` 或 `no_provider_configured` 等永久設定錯誤則立刻跳出，不浪費額度與時間。
-- **透過選填 `onFailure` 勾點區分錯誤類型（不破壞既有 provider 契約）**：`src/translate/provider.ts` 提供 `classifyHttpFailure()`，集中將 HTTP `429`/`500`/`502`/`503`/`504`、逾時與網路錯誤歸類為 `transient`，其餘 4xx 歸類為 `permanent`，`MAX_TOKENS`／`incomplete`／空回覆歸類為 `output_invalid`。
-  - **`transient`／`unknown`**：必須跨輪連續失敗達 `CANARY_FAILURE_THRESHOLD`（預設 `2`，即連續兩小時）才告警；混合了暫時性錯誤時也保守視為 `transient`，避免備援設定失效在主 provider 偶發 429 時誤爆。
+- **統一透過 `ProviderCallOptions.onFailure` 勾點區分錯誤類型（對齊熔斷器單一契約）**：`src/translate/provider.ts` 提供 `classifyHttpFailureStatus()`，將 HTTP `408` 歸類為 `timeout`、`429` 為 `rate_limit`、`503` 為 `service_unavailable`、`500`/`502`/`504`/`520`/`522`/`524`（及缺漏／非數值狀態）為 `transient_http`，其餘 4xx 歸類為 `api_error`，`MAX_TOKENS`／`incomplete`／空回覆歸類為 `truncated`／`empty`；provider 被熔斷器跳過時由 `providerRouter` 回報 `circuit_open`。金絲雀再將上述類別映射為 `transient`（含 `circuit_open` 與 `transient_http`，不會誤判 500/502/504 為永久錯誤）、`permanent`（`api_error`／`not_configured`）或 `output_invalid`（`truncated`／`empty`）；熔斷器本身維持僅對 `timeout`／`rate_limit`／`service_unavailable` 跳脫。
+  - **`transient`／`unknown`**：必須跨輪連續失敗達 `CANARY_FAILURE_THRESHOLD`（預設 `2`，即連續兩小時）才告警；混合了暫時性或不明錯誤時也保守套用跨輪門檻，避免備援設定失效在主 provider 偶發 429 時誤爆。
   - **`permanent`（含 `no_provider_configured`）與 `output_invalid`（單輪兩次皆截斷／缺關鍵數字／空譯文）**：不需多等一小時，當輪即推播告警，維持對 2026-09-19 型態事故與金鑰失效的即時偵測。
 - **KV 狀態 JSON 與向下相容（key: `canary:text_translation_failing`）**：儲存 `{ version: 1, consecutiveFailures, alerted, lastReason, lastKind, updatedAt }`（TTL 24 小時）。
   - 向下相容舊版字串 `"1"`（視為 `alerted: true`），升級當下不會對進行中的故障重複轟炸。
@@ -255,11 +322,36 @@ fallback 的第二家拿到同一個 512 必然一起爆 → chain 用盡 → �
 
 ### 照護語氣是能力宣告，不是預設
 
-`capabilities.caregiverTone` 表示這家的輸出已套用照護語氣規則、可以直接回給使用者。router 只會把 `caregiverTone: true` 的 provider 放進 chain，其餘會跳過並記 `translation_provider_skipped`。未來接 DeepL／Cloud Translation 時必須設 `false`：它可以被比較腳本直接呼叫來量延遲與品質（TODO.md 步驟 2），但在「翻譯 API 出結果 + 語氣後處理」那層存在之前（步驟 3），不會拿它的輸出直接回覆使用者。
+`capabilities.caregiverTone` 表示這家的輸出已套用照護語氣規則、可以直接回給使用者。router 只會把 `caregiverTone: true` 的 provider 放進 chain，其餘會跳過並記 `translation_provider_skipped`。`src/translate/providers/googleTranslate.ts`（Google Cloud Translation API v2）已實作完成作為步驟 2 的基準對照 adapter，刻意維持：
+
+- `capabilities.caregiverTone: false`：在「翻譯 API 出結果 + 語氣後處理」那層存在之前（TODO.md 步驟 3），不會拿它的輸出直接回覆使用者。
+- `pricing: {}`：尚未決定 units，讓 `supportsTask()` 回 `false`、`priceTask()` 直接 throw，避免誤算成 0 unit 免費或錯誤扣款。
+- 已登錄進 `TRANSLATION_PROVIDERS`（讓 `getTranslationProvider("google_translate")` 與 `scripts/benchmark-translation.ts` 可直接取得），但刻意**尚未**加入 `TASK_PROVIDER_ORDER`，避免設定 `GOOGLE_TRANSLATE_API_KEY` 跑分時在每則正式訊息洗出 `translation_provider_skipped` log。
+- 以 `X-Goog-Api-Key` header 傳遞金鑰（不放 URL query string）、明確帶 `format: "text"`（避免 v2 預設 HTML 逸出把 `'` 轉成 `&#39;`）、`mode === "unknown"` 回 `null` 不猜語言方向，逾時（10 秒）、HTTP 錯誤與空回應一律回 `null` 且不記原文或金鑰。
+- `scripts/benchmark-translation.ts` 預設納入 `google_translate`，缺 `GOOGLE_TRANSLATE_API_KEY` 時提示並安全略過；多家同時執行時輸出跨 provider 基準對照表（硬性 PASS 率、延遲 p50/p95 ms、判定不一致題目輸出），並禁止以純翻譯 API 擔任 `--judge-model`。
 
 ### 語音的翻譯步驟
 
 語音任務有兩個步驟（逐字稿、翻譯逐字稿），兩步都走 audio 這條 chain，所以即使設了 `OPENAI_API_KEY`，逐字稿的翻譯仍由 Gemini 做——這是沿用改版前的行為，不是新決定。扣量以「做逐字稿那家」的音訊價格計一次，因為語音是以整個任務、而不是以步驟計費；要改成翻譯步驟也走 OpenAI，必須連音訊計價一起重新評估。
+
+### Provider 輕量級熔斷器（in-isolate）
+
+當單一 provider 連續發生暫時性故障（timeout／429／503）時，如果每則照護訊息都硬打一次並乾等 15 秒逾時，看護只會覺得機器人卡住。`src/translate/circuitBreaker.ts` 提供純記憶體、無外部相依的 in-isolate 熔斷器，整合進 `src/translate/providerRouter.ts`：
+
+- **三態與預設參數**：以 `TranslationProviderId` 為單位維護 `closed` → `open` → `half-open`。連續 3 次可跳脫失敗（`timeout`、`rate_limit`、`service_unavailable`）後開啟熔斷，冷卻 60 秒（`DEFAULT_CIRCUIT_FAILURE_THRESHOLD = 3`、`DEFAULT_CIRCUIT_COOLDOWN_MS = 60_000`）。冷卻期內 `runChain` 直接跳過該 provider、秒切 fallback；期滿後僅放行第一筆請求做 `half-open` 探測（其餘併發請求立即走 fallback 避免驚群），探測成功即關閉恢復，遇可跳脫失敗則重啟冷卻；若探測遇非跳脫失敗（如截斷或 400），代表上游仍有回應，僅釋放探測鎖而不重啟冷卻。
+- **只計算暫時性上游失敗**：`src/translate/provider.ts` 新增 `ProviderFailureKind` 與 per-call `ProviderCallOptions.onFailure` callback，維持既有 `Promise<string | null>` 回傳契約不變。`MAX_TOKENS` 截斷、空回應、400 等多半屬單則訊息特徵，既不累加失敗數也不清零既有連續失敗數，避免誤把唯一支援語音／照片的 Gemini 整家關掉。
+- **與既有 client 重試的單位對齊**：`src/gemini/client.ts` 會在單次呼叫內先重試 429／503 兩次，重試用盡後才呼叫一次 `onFailure`，確保熔斷門檻以「邏輯 provider 呼叫」計算，不會一次短暫抖動就把門檻打穿。
+- **世代碼（generation）防污染**：每次狀態切換遞增單調遞增的世代碼（不隨 `reset` 歸零），熔斷前或 `reset` 前就飛出去的慢請求回來時會被忽略，避免誤關剛開啟的冷卻或污染新狀態。
+- **預檢與全熔斷降級**：熔斷跳過留在 `runChain` 而不放進 `resolveProviderChain`，確保 `estimateTaskUnits` 仍以設定值估算最壞成本（避免冷卻滿剛好探測成功時預檢只看低價卻扣高價）。若 chain 內所有 provider 都在冷卻中，會記錄 `translation_all_circuits_open` 與 `translation_chain_exhausted`、保留既有的 `alertOnExhausted` 告警並回 `{ ok: false, text: null, providerId: null }`，不扣量也不外洩任何訊息原文。
+- **隱私與可測性**：狀態轉換與跳過事件只透過 `safeLog` 記固定事件名、provider id、步驟標籤、失敗分類枚舉與失敗次數，不含原文、prompt、錯誤訊息或金鑰；支援注入時鐘、`createProviderRouter(..., { circuitBreaker })` 與模組層級 `resetProviderCircuitBreaker`。
+
+#### Rejected alternatives
+
+- **熔斷狀態存 KV 或 D1**：跨 isolate 共享狀態會在每則訊息的關鍵路徑多一次網路 I/O，也可能受最終一致性與故障時的讀寫錯誤拖累；輕量級 in-isolate 記憶體狀態足以在同一個熱 isolate 裡擋掉連續逾時風暴。
+- **把 `callGemini`／`callOpenAI` 回傳值改成物件**：會破壞驗證腳本、benchmark 腳本與多個既有測試的 `string | null` 契約；改用 per-call optional `onFailure` callback 兼顧型別安全與併發隔離。
+- **在 `resolveProviderChain` 過濾掉開啟中的 provider**：會讓 `estimateTaskUnits` 在冷卻邊界少估成本，也會把「熔斷冷卻中」混同成「沒設定 API key」（`translation_provider_unavailable`）。
+- **任何 `null` 回傳都累計熔斷**：連續幾則長訊息觸發 `MAX_TOKENS` 或格式錯誤就關掉 Gemini，會把所有看護的文字備援、語音與照片一起停擺。
+- **在本 PR 順手做 `alertOnExhausted` 告警去重**：屬於獨立的告警節流議題，避免擴大本次改動範圍；若日後全熔斷期間告警過吵，再另開 issue 處理。
 
 ### Rejected alternatives
 
@@ -268,6 +360,8 @@ fallback 的第二家拿到同一個 512 必然一起爆 → chain 用盡 → �
 - **價格留在 metering、provider 只回 id**：這就是改版前的樣子，結果是 `estimateUnits` 要自己知道 OpenAI 比較貴；Issue 明確要求消掉這份重複知識。
 - **未標價的任務回 0 units**：0 在 `meterUsage()` 裡代表免費短句，會把程式錯誤變成白送；改為 throw。
 - **router 不管 `caregiverTone`，只當文件註記**：那這個欄位就只是註解；讓 router 真的過濾，未來接純翻譯 API 時才不會因為忘了看文件而把生硬譯文直接送給看護。
+- **Google Translation v2 把金鑰放在 `?key=` query string 或沿用預設 `format: "html"`**：query string 容易隨 URL 流進 proxy/錯誤追蹤 log，預設 HTML 格式會把單引號／雙引號轉成 entity 破壞自然度與 benchmark 比對；改用 `X-Goog-Api-Key` header 與明確 `format: "text"`。
+- **步驟 2 就把 `google_translate` 塞進 `TASK_PROVIDER_ORDER` 或先填假價格**：會讓正式請求每次多印 `translation_provider_skipped` 噪音，或讓尚未決定的價格誤被當成 0/假單價；採雙重防線先不入 `TASK_PROVIDER_ORDER` 且 `pricing: {}`，等步驟 3 補齊語氣後處理與定價後再開啟。
 
 ## 手動驗證腳本：scripts/verify-audio.ts（Issue #47）
 
@@ -279,6 +373,15 @@ fallback 的第二家拿到同一個 512 必然一起爆 → chain 用盡 → �
 - **不進 `npm test` 也不進 CI**：打真實 API 慢（每次數秒）、不穩定（會遇到 503、模型輸出非決定性），CI 也不該持有真實金鑰。
 - 逐段印出 pass/fail（轉錄 → 語言判斷 → 翻譯），任何一段失敗就停在那一段，方便一眼看出退化在哪個環節；有一項失敗，最終 exit code 就非零。
 - 腳本是純 Node 環境（讀本機檔案、`process.env`），跟 `src/`／`test/` 的 Cloudflare Workers 型別環境不同，因此用獨立的 `tsconfig.scripts.json`（只載入 `@types/node`，不載入 `@cloudflare/workers-types`／`vitest/globals`）typecheck，`npm run typecheck` 會依序跑兩次 `tsc --noEmit`。
+
+## 手動驗證腳本：scripts/verify-photo.ts
+
+照片辨識的單元測試（`test/webhook/photoHandler.test.ts`、`test/translate/photoGuard.test.ts`）使用假位元組與 mock 回應，抓不到真實視覺模型漏讀劑量、破壞四段格式或對模糊照片猜測／捏造藥名的行為退化。比照 `scripts/verify-audio.ts` 補上這層手動回歸驗證：
+
+- **直接匯入 `src/` 現有模組**：使用 `buildPhotoTranslationPrompt`（`src/gemini/prompt.ts`）、`callGemini`（`src/gemini/client.ts`）、`OUTPUT_TOKEN_BUDGET.photo`（`src/translate/provider.ts`）與 `applyPhotoGuard`（`src/translate/photoGuard.ts`），刻意繞過 `providerRouter.ts` 以單獨檢查 Gemini 視覺辨識退化；模型讀 `GEMINI_PHOTO_MODEL ?? GEMINI_MODEL`（對齊 `src/translate/providers/gemini.ts`）。
+- **合成零個資圖片 fixture（`scripts/fixtures/photo/`）**：以 macOS 內建 `swift`（`generate.swift`，AppKit + CoreImage）生成三張 100% 虛構 PNG（`prescription-zh.png` 繁體中文假藥袋含整數與小數劑量 `500mg`/`10mg`/`0.5 顆`、`blurry-unreadable.png` 動態＋高斯模糊低對比圖、`caregiver-note.png` 手寫風格中印雙語便條）。
+- **純函式規則獨立抽取（`scripts/verifyPhotoRules.ts`）**：除了複用 `applyPhotoGuard`（擋缺段與「摘要多出／錯數字」），額外檢查 `辨識原文` 與 `中文摘要` 的預期數字不遺漏（涵蓋全形與逗號小數 `0,5`）、`印尼文翻譯` 含拉丁字母，以及模糊圖必須在 `辨識原文` 註明無法辨識、回覆含重拍／對焦提醒且不命中被模糊隱藏的禁猜詞。規則由 `test/scripts/verifyPhotoRules.test.ts` 在 `npm test` 中覆蓋，並直接比對 `buildPhotoTranslationPrompt()` 的標題順序防止靜默漂移。
+- **必須顯式帶 `GEMINI_API_KEY` 才會執行，不進 `npm test` 或 CI**：沒有金鑰時印出用法並以非零 exit code 結束，不靜默跳過或呼叫外部 API。
 
 ## 翻譯品質 benchmark v0（Issue #71）
 
@@ -525,7 +628,7 @@ PAYG 相關程式碼是一般的 Cloudflare Workers 部署，沒有獨立的 rol
 2. **付款功能緊急關閉**：若問題只出在付款相關程式碼（checkout／callback），可以先把 `PAYMENTS_ENABLED` 設回 `false`（`wrangler.jsonc` 或 `wrangler secret put`，視目前設定方式），讓 `/加值`、`/訂閱`、`/線上付款` 全部退回「只開價目」卡片（目錄讀不到時退回推廣期純文字）、不再導向付款頁，爭取時間排查，不必整個服務下線。
 3. **`schema.sql` 只保護「全新資料庫」與「新增表格／種子」，不會修好已經跑歪的既有 schema**：`CREATE TABLE IF NOT EXISTS` 對已存在的表格完全不執行，`INSERT OR IGNORE` 對已存在的種子列也不會更新——如果壞掉的部署已經讓正式環境的表格缺欄位或 `CHECK` 條件寫錯，重新套用 `schema.sql` 只會看起來成功、實際上什麼都沒修到。正確做法是針對壞掉的表格另外寫一支有目標的修復手法（例如 `ALTER TABLE` 補欄位，或建一張新表搬資料後改名，依 SQLite 對 `ALTER TABLE` 的限制擇一），套用後務必重新查一次該表的實際欄位與 `CHECK` 條件（`PRAGMA table_info(<table>)` 或 `.schema <table>`）確認真的改到，不能只看指令有沒有報錯。
 4. **資料層本身沒有自動備份／還原流程**：D1 目前依賴 Cloudflare 平台本身的持久性，沒有這個專案層級的备份腳本；如果壞掉的部署已經寫壞資料（例如錯誤扣款），要靠上面「退款與人工調整」那段手動修正帳本，而不是嘗試還原整個資料庫。
-5. **回滾腳本本身也不能拿 staging 當安全的試跑環境**：在 [`docs/ops/staging-data-isolation.md`](docs/ops/staging-data-isolation.md) 完成之前，`env.staging` 的 D1／KV 綁的是尚未填入真實值的 placeholder，任何**之後**要跑的 `wrangler deploy --env staging` 會直接失敗（見下方「Staging & Production Deployment Workflow」），無法用來部署新版本試跑腳本。但這不影響**已經部署在 Cloudflare 上**的既有 `indo-tw-translate-bot-staging` Worker——部署失敗時 Cloudflare 會繼續跑上一次成功部署的舊版，若舊版仍綁著正式 D1／KV，實際流量依然可能寫進正式資料。要先確認語法或效果，一律用 `wrangler d1 execute --local` 或另建一個一次性、跟正式無關的 D1／KV 資源，不要用 `--env staging`。
+5. **回滾腳本本身也不能拿 staging 當安全的試跑環境**：在 [`docs/ops/staging-data-isolation.md`](docs/ops/staging-data-isolation.md) 完成之前，`env.staging` 的 D1／KV 綁的是尚未填入真實值的 placeholder，任何**之後**要跑的 `wrangler deploy --env staging` 會直接失敗（見下方「Staging & Production Deployment Workflow」），無法用來部署新版本試跑腳本。但這不影響**已經部署在 Cloudflare 上**的既有 `bahasa-tw-bot-staging` Worker——部署失敗時 Cloudflare 會繼續跑上一次成功部署的舊版，若舊版仍綁著正式 D1／KV，實際流量依然可能寫進正式資料。要先確認語法或效果，一律用 `wrangler d1 execute --local` 或另建一個一次性、跟正式無關的 D1／KV 資源，不要用 `--env staging`。
 
 ## Telegram 通道與 Telegram Stars 收費規劃（Epic #108，尚未實作）
 
@@ -548,9 +651,9 @@ The application uses a 2-tier environment setup to prevent breaking live family 
 
 1. **Development & Staging Verification**:
    - Work on feature branch (`feature/...` or `fix/...`).
-   - Deploy to Staging environment: `npx wrangler deploy --env staging` (Workers service: `indo-tw-translate-bot-staging`).
+   - Deploy to Staging environment: `npx wrangler deploy --env staging` (Workers service: `bahasa-tw-bot-staging`).
    - Exercise live LINE interaction with the configured staging bot; keep its runtime identifier out of Git-tracked documentation.
-   - **New staging deploys are blocked until real staging IDs are supplied.** `env.staging`'s `d1_databases`/`kv_namespaces` in `wrangler.jsonc.example` hold explicit placeholder values (`<YOUR_STAGING_D1_DATABASE_ID>` / `<YOUR_STAGING_KV_NAMESPACE_ID>`), not production IDs — so any *future* `wrangler deploy --env staging` fails loudly instead of silently writing quota/wallet/ledger data into production. It does **not** retroactively change any `indo-tw-translate-bot-staging` Worker that is already deployed on Cloudflare: a failed deploy leaves the last successfully-deployed version running. Until the user creates staging's own D1 and KV, fills in the real IDs in gitignored `wrangler.jsonc` (or GitHub secrets), redeploys successfully (setup steps: [`docs/ops/staging-data-isolation.md`](docs/ops/staging-data-isolation.md)), and completes that doc's isolation verification (its "步驟 5"), keep staging interaction to read-only/code-path checks and validate data changes with `wrangler d1 execute --local` or a disposable D1 instead. Once isolation is verified, staging becomes a real validation environment and this restriction is lifted.
+   - **New staging deploys are blocked until real staging IDs are supplied.** `env.staging`'s `d1_databases`/`kv_namespaces` in `wrangler.jsonc.example` hold explicit placeholder values (`<YOUR_STAGING_D1_DATABASE_ID>` / `<YOUR_STAGING_KV_NAMESPACE_ID>`), not production IDs — so any *future* `wrangler deploy --env staging` fails loudly instead of silently writing quota/wallet/ledger data into production. It does **not** retroactively change any `bahasa-tw-bot-staging` Worker that is already deployed on Cloudflare: a failed deploy leaves the last successfully-deployed version running. Until the user creates staging's own D1 and KV, fills in the real IDs in gitignored `wrangler.jsonc` (or GitHub secrets), redeploys successfully (setup steps: [`docs/ops/staging-data-isolation.md`](docs/ops/staging-data-isolation.md)), and completes that doc's isolation verification (its "步驟 5"), keep staging interaction to read-only/code-path checks and validate data changes with `wrangler d1 execute --local` or a disposable D1 instead. Once isolation is verified, staging becomes a real validation environment and this restriction is lifted.
 
 2. **Pull Request & Remote CI Scan**:
    - Open Pull Request to `main` (`gh pr create`).
@@ -558,13 +661,26 @@ The application uses a 2-tier environment setup to prevent breaking live family 
 
 3. **Production Release**:
    - After Staging verification pass and PR approval, merge PR into `main`.
-   - Production Worker (`indo-tw-translate-bot`) is automatically updated via Git Integration or manual `npx wrangler deploy`.
+   - Production Worker (`bahasa-tw-bot`) is automatically updated via Git Integration or manual `npx wrangler deploy`.
 
 - **Graceful Fallback**: If neither DB nor KV is bound (e.g. non-commercial MVP), quota checks default to allowing requests so existing deployments run uninterrupted.
 - **Zero Cost for Short Courtesy Phrases**: Local exact-match phrase translations (`translateCommonPhrase`) bypass both Gemini calls and quota deductions, keeping polite caregiver exchanges free.
 - **Unlimited Whitelisted Groups**: Tenants listed in `UNLIMITED_TENANT_IDS`, `ALLOWED_GROUP_IDS`, `ALLOWED_USER_IDS`, or `ALERT_LINE_USER_ID` automatically receive unlimited monthly quota (`limit: 999999`, `tier: "pro"`), ensuring the developer's family care conversation with the caregiver is never restricted.
 - **Owner Group Activation**: A group or multi-person room is unlimited while the configured owner (`ALERT_LINE_USER_ID`) is a member — confirmed either by the owner sending a message there, or by LINE's group-member profile API when no KV marker exists (cached for seven days; a negative answer is cached for one day). The feature changes quota only; the existing `ALLOWED_GROUP_IDS` access boundary remains unchanged.
 
+
+## Worker 命名對齊：`bahasa-tw-bot`／`bahasa-tw-bot-staging`
+
+<!-- 本節說明為什麼 Git-tracked 範本與 workflow 的 Worker 名稱必須跟 Cloudflare 上實際部署的 Worker 一致。 -->
+
+- **問題**：實際部署的正式 Worker 是 `bahasa-tw-bot`、staging 是 `bahasa-tw-bot-staging`（由未進版控的 `wrangler.jsonc` 部署；正式 D1 名稱 `bahasa-bot-db` 早就是同一套命名），但 `wrangler.jsonc.example`、`deploy-staging.yml` 與文件寫的是 `indo-tw-translate-bot`／`indo-tw-translate-bot-staging`。CI 從範本產生 `wrangler.jsonc` 後執行 `wrangler deploy --env staging`，wrangler 找不到同名 Worker 時會把它當成新 Worker 建立（沒有 secrets、沒有 LINE webhook；或卡在 `secrets.required` 而失敗）——兩種結果都不會更新真正在跑的舊 Worker，前者還會讓部署看起來成功、實際上線上沒變。`wrangler tail <name>` 等文件指令也會指向不存在的 Worker。
+- **決策**：範本頂層 `name` 改為 `bahasa-tw-bot`、`env.staging.name` 與 `env.staging.d1_databases[0].database_name` 改為 `bahasa-tw-bot-staging`，並同步 workflow 註解、`AGENTS.md`、`README.md` 疑難排解指令、`TODO.md` 與 `docs/ops/staging-data-isolation.md`。Worker 名稱不是密鑰，D1／KV 真實 ID 仍維持 placeholder。
+- **刻意不改**：GitHub repo 名稱、`package.json` 的 `name`、`/health` 回傳的 `service` 標籤、告警訊息前綴與測試用的 `*.example.workers.dev` 網址——它們不是部署目標，改了只會擾動測試與對外連結。
+- **GitHub secrets**：`CLOUDFLARE_API_TOKEN`、`STAGING_KV_NAMESPACE_ID`、`STAGING_D1_DATABASE_ID`、`STAGING_PUBLIC_APP_ORIGIN` 目前尚未設定，須由使用者本人新增（清單見 runbook 末段）；在 staging 隔離驗證（runbook 步驟 5）完成前，staging 資料寫入禁令不變。
+- **Rejected alternatives**：
+  - _把 Cloudflare 上的 Worker 改名成 `indo-tw-translate-bot*`_：要重設 secrets、LINE webhook URL 與 workers.dev 網址，影響第一線看護，成本遠高於改文字。
+  - _在 workflow 裡額外比對一次 Worker 名稱_：等於把同一個名稱再寫一份，本身就是新的漂移來源；以範本 `env.staging.name` 為單一來源即可。
+  - _用 vitest 鎖住名稱_：只能把常數再抄一次，無法驗證「範本 vs. Cloudflare 實況」，所以只在範本加註解說明為何必須一致。
 
 ## LINE UI/UX & Flex Message Commands System
 
@@ -663,3 +779,55 @@ To improve usability for employers and Indonesian caregivers, system commands us
 - **Use Flash-Lite for text translation**: rejected after production-style examples showed meaning-changing errors for household actions and objects. Keeping all final translation paths on Flash is simpler and safer than adding fragile routing rules.
 - **Use one cheap model for all tasks**: rejected because audio transcription and photo OCR have higher safety risk than short text translation.
 - **Replace every Gemini path at once**: rejected because the reported quality gap is limited to text translation; changing audio and photo together would enlarge the safety and rollback surface without evidence.
+
+## Nuxt 3 公開唯讀 AI 照護評測與安全基準面板（`apps/eval-viewer`，Issue #10）
+
+為了讓維護者、母語抽查者與外部審查者不必翻閱數千行 JSON 或本機 CLI log 就能檢驗翻譯品質與安全防線，在 `apps/eval-viewer/` 新增以 **Nuxt 3 + Vue 3 (`<script setup lang="ts">`) + Tailwind CSS + Vitest** 建置的純靜態（SSG）互動式儀表板。
+
+### 核心設計決策
+
+- **最小權限同構共用（Single Source of Truth without Worker Type Bleed）**：`apps/eval-viewer/nuxt.config.ts` 與 `vitest.config.ts` 只透過三個窄別名（`@care-benchmark-rules` → `scripts/benchmarkRules.ts`、`@care-safety-guard` → `src/translate/safetyGuard.ts`、`@care-fixtures` → `scripts/fixtures`）對接零外部依賴的純 TypeScript 規則模組與全虛構語料。前端在瀏覽器直接執行與線上 Worker 完全同源的 `runHardChecks()` 與 `detectDangerSignals()`，題庫或規則一改，面板與測試自動同步；同時將根目錄 Cloudflare Worker 專屬的 D1／KV 全域型別隔絕於瀏覽器 DOM `tsconfig` 之外。
+- **三層評測指標強制分離（Anti-Misuse Metric Hierarchy）**：`apps/eval-viewer/utils/reportMetrics.ts` 嚴格實作 `docs/quality/care-translation-benchmark.md` 第 3 節防誤用規範——Tier 1 硬性 PASS 率、Tier 2 獨立風格通過率、Tier 3 照護語氣 0–2 分量尺分開呈現，且 Tier 3 **只採計 `hardPass === true` 的句子**，避免流暢客氣但翻錯吃藥對象或丟失否定詞的危險譯文拉高平均分。
+- **誠實標示內建示範快照 ＋ 純前端記憶體匯入真實報告**：公開 repo 不提交非決定性的 `scripts/out/benchmark-*.json`；面板預設載入明確標註 `isDemoSnapshot: true` 的示範對照快照（其硬性檢查結果仍由 `runHardChecks()` 對代表性誤譯輸出即時運算，而非手寫假布林），並支援透過檔案選擇或拖曳在瀏覽器記憶體解析本機 `benchmark-translation.ts` 產出的 JSON 報告。匯入驗證失敗時保留前一份有效報告不清空畫面；SSR 預渲染階段每次建立獨立唯讀 store，避免跨請求單例狀態污染。
+- **與線上 Worker 執行期完全隔離**：`wrangler` 僅打包 `src/index.ts`，根目錄 `vitest.config.ts` 明確限定 `include: ["test/**/*.test.ts"]`，`.github/workflows/ci.yml` 以獨立平行 job 驗證 `apps/eval-viewer` 的 `typecheck`、`vitest` 與 `nuxt generate`，對第一線看護使用的 LINE Bot 零執行期風險。
+
+### Rejected Alternatives
+
+- **另開獨立 repo 複製 `benchmarkRules.ts`、`safetyGuard.ts` 與 JSON 語料**：一旦主 repo 修補危險訊號正則（如 PR #86 數值解析與填充詞抑制）或新增題目，展示面板就會與真實防護邏輯脫節漂移。
+- **將整個 repository 根目錄掛為單一 `@care-root` 別名**：Nuxt 會將別名指向的整個目錄納入 `.nuxt/tsconfig.json` 的 `include`，導致 `vue-tsc` 把 `src/db/*` 與 `test/*` 的 Cloudflare `D1Database`／`KVNamespace` 全域型別捲入前端 DOM 檢查並報錯，也破壞前端不應碰觸後端資料庫層的邊界。
+- **在公開面板內直接串接 OpenAI／Gemini API 做即時翻譯沙盒**：公開前端暴露金鑰或代理端點會帶來濫用扣費與資安風險；決定性硬性規則（`runHardChecks`）與危險訊號守門（`detectDangerSignals`）本來就是純本地同步運算，在瀏覽器端 0ms 執行更能凸顯本專案「安全守門不依賴 LLM」的架構特質。
+- **合併硬性通過率與語氣分為單一加權總分（Leaderboard Score）**：違反 Benchmark 規格第 3 節——照護情境中一句意思相反但語氣滿分的譯文是安全事故，不是部分得分。
+
+## 隱私遮罩、金鑰標頭化與 Webhook 去重硬化
+
+1. **LINE ID log 遮罩（`src/privacy/logGuard.ts`、`src/webhook/eventAccess.ts`、`src/auth/quota.ts`）**：
+   - 新增 `maskLineId(id)`：長度 `>= 9` 的 LINE ID 只保留前綴字母與末四碼（如 `U***cd12`），短字串僅留 `U***`。足夠在同一段 `wrangler tail` 追蹤同一位使用者／群組，但無法拿來反查或呼叫 LINE API。
+   - 拒絕不加 salt 的 hash（對已知 ID 仍可直接暴力比對），也避免引入額外 secret 專門維護 log salt。
+2. **Gemini API key 改走 `x-goog-api-key` header（`src/gemini/client.ts`）**：
+   - 從 `?key=` URL query 移到 request header，避免錯誤訊息、代理與觀測工具因紀錄 URL 而外洩金鑰；同步移除測試環境對 URL query 帶 key 的依賴。
+3. **驗簽後的 JSON 解析防護（`src/routes/webhook.ts`）**：
+   - `JSON.parse(rawBody)` 與 `Array.isArray(body.events)` 檢查改為明確捕獲並回傳 HTTP `400`（記錄 `webhook_invalid_json`／`webhook_invalid_body`），不再讓損毀 payload 丟出未捕獲例外冒成 `500` 混入伺服器故障告警。
+4. **`webhookEventId` 去重保護（`src/webhook/eventDedupe.ts`、`src/routes/webhook.ts`）**：
+   - 在授權閘門通過後、於 `waitUntil` 背景工作內以 `BOT_KV` 鍵 `webhook-event:<eventId>`（TTL 24 小時）做去重，記錄 LINE 重送時是否帶 `deliveryContext.isRedelivery`。
+   - **執行順序取捨（先寫標記、再處理）**：因為路由先回 `200` 再進入 `waitUntil`，背景 crash 本來就不會觸發 LINE 重送；若等處理完才標記，LINE 逾時重送在首次請求尚未完成前抵達會造成模型被呼叫兩次、重複產生 LLM 費用，因此選先標記再處理。
+   - **Fail-open**：去重只是省模型成本而非授權邊界；沒有 `BOT_KV` 或 KV 異常時仍放行翻譯，避免 KV 故障中斷照護溝通。
+5. **Follow-up（刻意不在此 PR 修改）**：
+   - 免費額度月重置（`quota.ts` 的 `getCurrentPeriodStart`）目前以 UTC 切月，與每日限流層（`Asia/Taipei`）及加值月上限（`Asia/Taipei`）時區不一致。因屬高風險計費／額度核心且與額度層 PR 鄰近，列為獨立 follow-up 另案處理。
+
+## 外部呼叫逾時與資源上限預算
+
+為避免背景任務卡死在 LINE 下載或模型重試、進而超出 Cloudflare Workers `waitUntil` 約 30 秒上限或 LINE `replyToken` 有效時間（實務約 30–60 秒），各外部呼叫與串流下載採明確預算配置：
+
+| 階段 / 元件 | 逾時或資源上限 | 失敗行為與註記 |
+| --- | --- | --- |
+| LINE 內容下載（`src/line/contentClient.ts`） | `CONTENT_FETCH_TIMEOUT_MS = 10,000 ms`（含讀 body）；`MAX_CONTENT_BYTES = 10 MB` | 先看 `Content-Length`，並於 `ReadableStream` 邊讀邊數超過即 `cancel`；回 `null`，由既有 handler 回雙語「無法取得語音／照片」 |
+| Gemini `callGemini`（`src/gemini/client.ts`） | `GEMINI_TOTAL_BUDGET_MS = 15,000 ms`（含所有重試）；`GEMINI_MIN_ATTEMPT_MS = 3,000 ms`；`RETRY_DELAY_MS = 500 ms`；`MAX_RETRIES = 2` | 單一 `AbortController` 控總預算；重試前檢查扣掉退避後是否還有 `>= 3s`，不足則記錄 `gemini_retry_skipped_budget` 並提早結束交由上層 fallback |
+| OpenAI text（`src/openai/client.ts`） | `OPENAI_TIMEOUT_MS = 15,000 ms` | 單次請求逾時即回 `null`，交由 `providerRouter` fallback 至下一家 provider |
+| Cloudflare `waitUntil` 執行視窗 | 約 30 秒（平台非同步背景額度） | 語音流程串接 `下載 (<=10s) + 逐字稿 + 翻譯`；超過將無法執行到 LINE reply，必須靠單段上限把風險壓在視窗內 |
+| LINE `replyToken` 效期 | 約 30–60 秒（LINE 官方僅能使用一次且具時效） | 目前回覆統一走 `replyMessage`，若前置總時間過長導致 reply 失敗會觸發既有告警；語音兩段 Gemini 總時間與 push fallback 列為後續追蹤 |
+
+### Design Decisions & Rejected Alternatives
+
+- **單一總預算 `AbortController`＋最低剩餘嘗試門檻（不每次重試重置 15 秒）**：若 429/503 重試每次重新計時 15 秒，兩次重試最壞可拖到 45 秒以上，直接超過 `waitUntil` 視窗與 `replyToken` 效期；共用單一 `deadline` 並在等退避前檢查是否還有至少 `3s`，才能同時保留首輪完整 15 秒與避免發出注定被秒砍的重試。
+- **`ReadableStream` 邊讀邊算上限（不只檢查 `Content-Length`）**：chunked 傳輸可能沒有 `Content-Length` 或標頭不可信；邊讀邊累計並在超限時立即 `reader.cancel()`，可避免大檔把 Worker 128 MB 記憶體吃光才拒絕。
+- **尚未強制總串接 push fallback**：本次不更動 `audioHandler` / `photoHandler` 回覆機制，保持既有的 `replyToken` 行為與雙語錯誤文案不變，降低跨 handler 改動風險。

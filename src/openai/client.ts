@@ -3,7 +3,7 @@
 // 主要關聯：由 webhook 文字翻譯流程呼叫，失敗時回退到既有 Gemini 流程。
 
 import { safeLog } from "../privacy/logGuard"
-import { classifyHttpFailure, type ProviderFailureDetail } from "../translate/provider"
+import { classifyHttpFailureStatus, type ProviderFailureKind } from "../translate/provider"
 
 const DEFAULT_MODEL = "gpt-5.6-sol"
 const OPENAI_TIMEOUT_MS = 15_000
@@ -20,7 +20,7 @@ interface OpenAIResponse {
 export interface OpenAICallOptions {
   maxOutputTokens?: number
   logLabel?: string
-  onFailure?: (failure: ProviderFailureDetail) => void
+  onFailure?: (kind: ProviderFailureKind) => void
 }
 
 const extractOutputText = (response: OpenAIResponse): string | null => {
@@ -63,11 +63,7 @@ export const callOpenAI = async (
 
     if (!response.ok) {
       safeLog({ type: "openai_api_error", status: response.status, detail: options.logLabel })
-      options.onFailure?.(
-        typeof response.status === "number"
-          ? classifyHttpFailure(response.status)
-          : { kind: "transient", reason: "http_error" }
-      )
+      options.onFailure?.(classifyHttpFailureStatus(response.status))
       return null
     }
 
@@ -81,20 +77,20 @@ export const callOpenAI = async (
         type: "openai_truncated_response",
         detail: options.logLabel ? `${options.logLabel}:${reason}` : reason
       })
-      options.onFailure?.({ kind: "output_invalid", reason: `truncated_${reason}` })
+      options.onFailure?.("truncated")
       return null
     }
 
     const text = extractOutputText(body)
     if (!text) {
       safeLog({ type: "openai_empty_response", detail: options.logLabel })
-      options.onFailure?.({ kind: "output_invalid", reason: "empty_response" })
+      options.onFailure?.("empty")
     }
     return text
   } catch (error) {
     const isAbort = error instanceof Error && error.name === "AbortError"
     safeLog({ type: isAbort ? "openai_timeout" : "openai_fetch_error", detail: options.logLabel })
-    options.onFailure?.({ kind: "transient", reason: isAbort ? "timeout" : "fetch_error" })
+    options.onFailure?.(isAbort ? "timeout" : "fetch_error")
     return null
   } finally {
     clearTimeout(timeout)

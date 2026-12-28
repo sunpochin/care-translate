@@ -4,13 +4,21 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { Env } from "../../src/config/env"
-import type { TranslationProvider } from "../../src/translate/provider"
+import { createCircuitBreaker } from "../../src/translate/circuitBreaker"
+import type { ProviderCallOptions, TranslationProvider } from "../../src/translate/provider"
 import {
   createProviderRouter,
+  getProviderCircuitSnapshot,
+  getProviderCircuitState,
+  getTranslationProvider,
+  resetProviderCircuitBreaker,
   resolveProviderChain,
   supportsTask,
   TRANSLATION_PROVIDERS
 } from "../../src/translate/providerRouter"
+import { geminiProvider } from "../../src/translate/providers/gemini"
+import { googleTranslateProvider } from "../../src/translate/providers/googleTranslate"
+import { openaiProvider } from "../../src/translate/providers/openai"
 
 const BASE_ENV: Env = {
   LINE_CHANNEL_SECRET: "sec",
@@ -18,6 +26,10 @@ const BASE_ENV: Env = {
   GEMINI_API_KEY: "gemini-key"
 }
 const WITH_OPENAI: Env = { ...BASE_ENV, OPENAI_API_KEY: "openai-key" }
+const WITH_ALL_KEYS: Env = {
+  ...WITH_OPENAI,
+  GOOGLE_TRANSLATE_API_KEY: "google-translate-key"
+}
 
 const AUDIO = { mimeType: "audio/x-m4a", base64Data: "AQID" }
 const PHOTO = { mimeType: "image/jpeg", base64Data: "AQID" }
@@ -45,6 +57,8 @@ const fakeOpenAI = (overrides: Partial<TranslationProvider> = {}): TranslationPr
 
 describe("provider router", () => {
   afterEach(() => {
+    resetProviderCircuitBreaker()
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
 
@@ -62,19 +76,55 @@ describe("provider router", () => {
       expect(resolveProviderChain("photo", WITH_OPENAI).map((p) => p.id)).toEqual(["gemini"])
     })
 
-    it("registry 裡的兩家都宣告能負責最終照護譯文", () => {
-      expect(TRANSLATION_PROVIDERS.map((p) => p.id)).toEqual(["openai", "gemini"])
-      expect(TRANSLATION_PROVIDERS.every((p) => p.capabilities.caregiverTone)).toBe(true)
+    it("registry 收錄三家；只有 openai 與 gemini 可負責最終照護譯文，google_translate 維持 caregiverTone: false 且未定價", () => {
+      expect(TRANSLATION_PROVIDERS.map((p) => p.id)).toEqual([
+        "openai",
+        "gemini",
+        "google_translate"
+      ])
+      expect(getTranslationProvider("openai").capabilities.caregiverTone).toBe(true)
+      expect(getTranslationProvider("gemini").capabilities.caregiverTone).toBe(true)
+      expect(getTranslationProvider("google_translate").capabilities.caregiverTone).toBe(false)
+      expect(getTranslationProvider("google_translate").pricing).toEqual({})
     })
 
-    it("OpenAI 只支援文字任務，Gemini 三種都支援", () => {
-      const [openai, gemini] = TRANSLATION_PROVIDERS
+    it("即使設了 GOOGLE_TRANSLATE_API_KEY，正式流量選路與預估價也不會納入 google_translate", async () => {
+      const fetchSpy = vi.fn().mockResolvedValue({ ok: false, status: 500 })
+      vi.stubGlobal("fetch", fetchSpy)
+
+      expect(resolveProviderChain("text", WITH_ALL_KEYS).map((p) => p.id)).toEqual([
+        "openai",
+        "gemini"
+      ])
+      expect(resolveProviderChain("audio", WITH_ALL_KEYS).map((p) => p.id)).toEqual(["gemini"])
+      expect(resolveProviderChain("photo", WITH_ALL_KEYS).map((p) => p.id)).toEqual(["gemini"])
+
+      const router = createProviderRouter([
+        fakeOpenAI({ translateText: vi.fn(async () => null) }),
+        fakeGemini({ translateText: vi.fn(async () => null) }),
+        googleTranslateProvider
+      ])
+      expect(router.estimateTaskUnits("text", WITH_ALL_KEYS)).toBe(3)
+      await expect(
+        router.runTextTranslation("text", "zh", "阿嬤吃藥了嗎", WITH_ALL_KEYS, {
+          alertOnExhausted: false
+        })
+      ).resolves.toEqual({ ok: false, text: null, providerId: null })
+      expect(fetchSpy).not.toHaveBeenCalled()
+      expect(() => router.priceTask("text", "google_translate")).toThrow(/no price/)
+    })
+
+    it("OpenAI 只支援文字任務，Gemini 三種都支援，google_translate 因未定價而不進可派發任務", () => {
+      const [openai, gemini, googleTranslate] = TRANSLATION_PROVIDERS
       expect(supportsTask(openai!, "text")).toBe(true)
       expect(supportsTask(openai!, "audio")).toBe(false)
       expect(supportsTask(openai!, "photo")).toBe(false)
       expect(supportsTask(gemini!, "text")).toBe(true)
       expect(supportsTask(gemini!, "audio")).toBe(true)
       expect(supportsTask(gemini!, "photo")).toBe(true)
+      expect(supportsTask(googleTranslate!, "text")).toBe(false)
+      expect(supportsTask(googleTranslate!, "audio")).toBe(false)
+      expect(supportsTask(googleTranslate!, "photo")).toBe(false)
     })
   })
 
@@ -239,7 +289,8 @@ describe("provider router", () => {
       expect(openai.translateText).not.toHaveBeenCalled()
       expect(gemini.translateText).toHaveBeenCalledWith(
         { mode: "zh", text: "阿嬤今天吃藥了嗎", logLabel: "audio_translation" },
-        WITH_OPENAI
+        WITH_OPENAI,
+        expect.objectContaining({ onFailure: expect.any(Function) })
       )
     })
 
@@ -252,14 +303,22 @@ describe("provider router", () => {
         text: "逐字稿",
         providerId: "gemini"
       })
-      expect(gemini.transcribeAudio).toHaveBeenCalledWith({ audio: AUDIO }, BASE_ENV)
+      expect(gemini.transcribeAudio).toHaveBeenCalledWith(
+        { audio: AUDIO },
+        BASE_ENV,
+        expect.objectContaining({ onFailure: expect.any(Function) })
+      )
 
       await expect(router.runPhotoRecognition(PHOTO, BASE_ENV)).resolves.toEqual({
         ok: true,
         text: "辨識原文：藥單",
         providerId: "gemini"
       })
-      expect(gemini.recognizePhoto).toHaveBeenCalledWith({ photo: PHOTO }, BASE_ENV)
+      expect(gemini.recognizePhoto).toHaveBeenCalledWith(
+        { photo: PHOTO },
+        BASE_ENV,
+        expect.objectContaining({ onFailure: expect.any(Function) })
+      )
     })
 
     it("沿用既有 log 事件名，wrangler tail 的觀察方式不用改", async () => {
@@ -334,12 +393,12 @@ describe("provider router", () => {
       expect(logged).toContain("translation_provider_unavailable")
     })
 
-    it("轉接 onFailure 勾點，並在 provider 拋出例外時回報 transient provider_exception", async () => {
-      const failures: { providerId: string; kind: string; reason: string }[] = []
+    it("轉接 onFailure 勾點，並在 provider 拋出例外或熔斷開啟時回報對應類別", async () => {
+      const failures: { providerId: string; kind?: string }[] = []
       const router = createProviderRouter([
         fakeOpenAI({
-          translateText: vi.fn(async (req) => {
-            req.onFailure?.({ providerId: "openai", kind: "permanent", reason: "http_401" })
+          translateText: vi.fn(async (_req, _env, options?: ProviderCallOptions) => {
+            options?.onFailure?.("api_error")
             return null
           })
         }),
@@ -357,9 +416,334 @@ describe("provider router", () => {
 
       expect(outcome).toEqual({ ok: false, text: null, providerId: null })
       expect(failures).toEqual([
-        { providerId: "openai", kind: "permanent", reason: "http_401" },
-        { providerId: "gemini", kind: "transient", reason: "provider_exception" }
+        { providerId: "openai", kind: "api_error" },
+        { providerId: "gemini", kind: "thrown" }
       ])
+
+      // 驗證熔斷開啟時跳過 provider 仍會回報 circuit_open，讓金絲雀不會靜默落入 unknown。
+      const openFailures: { providerId: string; kind?: string }[] = []
+      const breaker = createCircuitBreaker({ failureThreshold: 1, cooldownMs: 60_000 })
+      breaker.recordFailure("openai", "timeout")
+      const openRouter = createProviderRouter(
+        [
+          fakeOpenAI({ translateText: vi.fn(async () => "ok") }),
+          fakeGemini({ translateText: vi.fn(async () => null) })
+        ],
+        { circuitBreaker: breaker }
+      )
+      await openRouter.runTextTranslation("text", "zh", "你好", WITH_OPENAI, {
+        alertOnExhausted: false,
+        onFailure: (failure) => openFailures.push(failure)
+      })
+      expect(openFailures).toEqual([
+        { providerId: "openai", kind: "circuit_open" },
+        { providerId: "gemini", kind: undefined }
+      ])
+    })
+  })
+
+  describe("熔斷器整合", () => {
+    it("主要 provider 連續發生 timeout／429／503 達門檻後跳脫，冷卻期內直接跳過秒切 fallback", async () => {
+      let now = 1_000
+      const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined)
+      const failures = ["timeout", "rate_limit", "service_unavailable"] as const
+      let callCount = 0
+      const openaiTranslate = vi.fn(
+        async (_req, _env, options?: ProviderCallOptions): Promise<string | null> => {
+          const kind = failures[callCount++]
+          if (kind) {
+            options?.onFailure?.(kind)
+            return null
+          }
+          return "hasil openai"
+        }
+      )
+      const gemini = fakeGemini()
+      const router = createProviderRouter(
+        [fakeOpenAI({ translateText: openaiTranslate }), gemini],
+        {
+          circuitBreaker: createCircuitBreaker({
+            failureThreshold: 3,
+            cooldownMs: 30_000,
+            now: () => now
+          })
+        }
+      )
+
+      for (let i = 0; i < 3; i++) {
+        const outcome = await router.runTextTranslation(
+          "text",
+          "zh",
+          "敏感照護訊息原文",
+          WITH_OPENAI
+        )
+        expect(outcome).toEqual({ ok: true, text: "hasil gemini", providerId: "gemini" })
+      }
+      expect(openaiTranslate).toHaveBeenCalledTimes(3)
+      expect(router.getCircuitState("openai")).toBe("open")
+      // 預估價仍依設定看最壞成本，避免冷卻滿由 OpenAI 探測成功時預檢只看低價卻扣高價。
+      expect(router.estimateTaskUnits("text", WITH_OPENAI)).toBe(3)
+
+      now = 20_000
+      const skipped = await router.runTextTranslation("text", "zh", "敏感照護訊息原文", WITH_OPENAI)
+      expect(skipped).toEqual({ ok: true, text: "hasil gemini", providerId: "gemini" })
+      expect(openaiTranslate).toHaveBeenCalledTimes(3)
+
+      const logged = logSpy.mock.calls.map((call) => String(call[0])).join("\n")
+      expect(logged).toContain("provider_circuit_opened")
+      expect(logged).toContain("provider_circuit_skipped")
+      expect(logged).not.toContain("敏感照護訊息原文")
+    })
+
+    it("冷卻期滿進入半開探測：成功即關閉恢復，再遇可跳脫失敗則重啟冷卻", async () => {
+      let now = 0
+      const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined)
+      let nextResult: { text: string | null; kind?: "rate_limit" | "timeout" } = {
+        text: null,
+        kind: "timeout"
+      }
+      const openaiTranslate = vi.fn(
+        async (_req, _env, options?: ProviderCallOptions): Promise<string | null> => {
+          if (nextResult.text) return nextResult.text
+          if (nextResult.kind) options?.onFailure?.(nextResult.kind)
+          return null
+        }
+      )
+      const router = createProviderRouter(
+        [fakeOpenAI({ translateText: openaiTranslate }), fakeGemini()],
+        {
+          circuitBreaker: createCircuitBreaker({
+            failureThreshold: 2,
+            cooldownMs: 10_000,
+            now: () => now
+          })
+        }
+      )
+
+      await router.runTextTranslation("text", "zh", "測試", WITH_OPENAI)
+      await router.runTextTranslation("text", "zh", "測試", WITH_OPENAI)
+      expect(router.getCircuitState("openai")).toBe("open")
+
+      // 第一次半開探測仍遇 429：重啟冷卻。
+      now = 10_000
+      nextResult = { text: null, kind: "rate_limit" }
+      const reopenedOutcome = await router.runTextTranslation("text", "zh", "測試", WITH_OPENAI)
+      expect(reopenedOutcome.providerId).toBe("gemini")
+      expect(router.getCircuitState("openai")).toBe("open")
+      expect(router.getCircuitSnapshot("openai").openedAt).toBe(10_000)
+
+      // 未滿新冷卻期前仍跳過 OpenAI。
+      now = 19_999
+      await router.runTextTranslation("text", "zh", "測試", WITH_OPENAI)
+      expect(openaiTranslate).toHaveBeenCalledTimes(3)
+
+      // 第二次半開探測成功：關閉恢復，下一筆繼續走 OpenAI。
+      now = 20_000
+      nextResult = { text: "recovered openai" }
+      const recovered = await router.runTextTranslation("text", "zh", "測試", WITH_OPENAI)
+      expect(recovered).toEqual({ ok: true, text: "recovered openai", providerId: "openai" })
+      expect(router.getCircuitState("openai")).toBe("closed")
+
+      const afterRecovery = await router.runTextTranslation("text", "zh", "測試", WITH_OPENAI)
+      expect(afterRecovery).toEqual({ ok: true, text: "recovered openai", providerId: "openai" })
+      expect(openaiTranslate).toHaveBeenCalledTimes(5)
+
+      const logged = logSpy.mock.calls.map((call) => String(call[0])).join("\n")
+      expect(logged).toContain("provider_circuit_half_open")
+      expect(logged).toContain("openai:rate_limit:reopened")
+      expect(logged).toContain("provider_circuit_closed")
+    })
+
+    it("half-open 探測進行中，併發請求直接跳過走 fallback 而不是重複探測", async () => {
+      let now = 0
+      let resolveProbe: ((value: string | null) => void) | undefined
+      const openaiTranslate = vi.fn(
+        async (_req, _env, options?: ProviderCallOptions): Promise<string | null> => {
+          if (now === 0) {
+            options?.onFailure?.("timeout")
+            return null
+          }
+          return new Promise<string | null>((resolve) => {
+            resolveProbe = resolve
+          })
+        }
+      )
+      const router = createProviderRouter(
+        [fakeOpenAI({ translateText: openaiTranslate }), fakeGemini()],
+        {
+          circuitBreaker: createCircuitBreaker({
+            failureThreshold: 1,
+            cooldownMs: 10_000,
+            now: () => now
+          })
+        }
+      )
+
+      await router.runTextTranslation("text", "zh", "觸發熔斷", WITH_OPENAI)
+      expect(router.getCircuitState("openai")).toBe("open")
+
+      now = 10_000
+      const probePromise = router.runTextTranslation("text", "zh", "第一筆探測", WITH_OPENAI)
+      const concurrentOutcome = await router.runTextTranslation(
+        "text",
+        "zh",
+        "第二筆併發",
+        WITH_OPENAI
+      )
+      expect(concurrentOutcome).toEqual({ ok: true, text: "hasil gemini", providerId: "gemini" })
+      expect(openaiTranslate).toHaveBeenCalledTimes(2)
+
+      resolveProbe?.("probe ok")
+      await expect(probePromise).resolves.toEqual({
+        ok: true,
+        text: "probe ok",
+        providerId: "openai"
+      })
+      expect(router.getCircuitState("openai")).toBe("closed")
+    })
+
+    it("所有 provider 都處於熔斷冷卻時直接降級回 ok:false，不打外部呼叫且不外洩原文", async () => {
+      const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined)
+      const fetchSpy = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) })
+      vi.stubGlobal("fetch", fetchSpy)
+
+      const openaiTranslate = vi.fn(
+        async (_req, _env, options?: ProviderCallOptions): Promise<string | null> => {
+          options?.onFailure?.("rate_limit")
+          return null
+        }
+      )
+      const geminiTranslate = vi.fn(
+        async (_req, _env, options?: ProviderCallOptions): Promise<string | null> => {
+          options?.onFailure?.("service_unavailable")
+          return null
+        }
+      )
+      const router = createProviderRouter(
+        [
+          fakeOpenAI({ translateText: openaiTranslate }),
+          fakeGemini({ translateText: geminiTranslate })
+        ],
+        {
+          circuitBreaker: createCircuitBreaker({ failureThreshold: 1, cooldownMs: 60_000 })
+        }
+      )
+
+      const envWithAlert: Env = { ...WITH_OPENAI, ALERT_LINE_USER_ID: "U-dev" }
+      await router.runTextTranslation("text", "zh", "不可外洩原文", envWithAlert)
+      expect(router.getCircuitState("openai")).toBe("open")
+      expect(router.getCircuitState("gemini")).toBe("open")
+
+      const degraded = await router.runTextTranslation("text", "zh", "不可外洩原文", envWithAlert)
+      expect(degraded).toEqual({ ok: false, text: null, providerId: null })
+      expect(openaiTranslate).toHaveBeenCalledTimes(1)
+      expect(geminiTranslate).toHaveBeenCalledTimes(1)
+
+      const logged = logSpy.mock.calls.map((call) => String(call[0])).join("\n")
+      expect(logged).toContain('"type":"translation_all_circuits_open","detail":"text"')
+      expect(logged).toContain('"type":"translation_chain_exhausted","detail":"text"')
+      expect(logged).not.toContain("不可外洩原文")
+    })
+
+    it("adapter 違約拋出 AbortError 時視為 timeout 累計熔斷，且不外洩錯誤訊息", async () => {
+      const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined)
+      const router = createProviderRouter(
+        [
+          fakeOpenAI({
+            translateText: vi.fn(async () => {
+              const err = new Error("secret upstream detail")
+              err.name = "AbortError"
+              throw err
+            })
+          }),
+          fakeGemini()
+        ],
+        { circuitBreaker: createCircuitBreaker({ failureThreshold: 1, cooldownMs: 60_000 }) }
+      )
+
+      const outcome = await router.runTextTranslation("text", "zh", "測試", WITH_OPENAI)
+      expect(outcome.providerId).toBe("gemini")
+      expect(router.getCircuitState("openai")).toBe("open")
+
+      const logged = logSpy.mock.calls.map((call) => String(call[0])).join("\n")
+      expect(logged).toContain("openai:timeout")
+      expect(logged).not.toContain("secret upstream detail")
+    })
+
+    it("串接真實 OpenAI／Gemini adapter：429／503 才跳脫，400 不會誤關 provider", async () => {
+      const fetchSpy = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.includes("api.openai.com")) {
+          return { ok: false, status: 429 }
+        }
+        return {
+          ok: true,
+          json: async () => ({
+            candidates: [{ content: { parts: [{ text: "hasil dari gemini" }] } }]
+          })
+        }
+      })
+      vi.stubGlobal("fetch", fetchSpy)
+
+      const router = createProviderRouter([openaiProvider, geminiProvider], {
+        circuitBreaker: createCircuitBreaker({ failureThreshold: 2, cooldownMs: 60_000 })
+      })
+
+      await router.runTextTranslation("text", "zh", "測試", WITH_OPENAI)
+      await router.runTextTranslation("text", "zh", "測試", WITH_OPENAI)
+      expect(router.getCircuitState("openai")).toBe("open")
+      const openAICallsBeforeSkip = fetchSpy.mock.calls.filter((c) =>
+        String(c[0]).includes("api.openai.com")
+      ).length
+      expect(openAICallsBeforeSkip).toBe(2)
+
+      const skippedOutcome = await router.runTextTranslation("text", "zh", "測試", WITH_OPENAI)
+      expect(skippedOutcome).toEqual({
+        ok: true,
+        text: "hasil dari gemini",
+        providerId: "gemini"
+      })
+      const openAICallsAfterSkip = fetchSpy.mock.calls.filter((c) =>
+        String(c[0]).includes("api.openai.com")
+      ).length
+      expect(openAICallsAfterSkip).toBe(2)
+
+      // 400 非暫時性錯誤不得讓 Gemini 跳脫。
+      fetchSpy.mockImplementation(async () => ({ ok: false, status: 400 }))
+      await router.runTextTranslation("text", "zh", "測試", BASE_ENV)
+      await router.runTextTranslation("text", "zh", "測試", BASE_ENV)
+      expect(router.getCircuitState("gemini")).toBe("closed")
+    })
+
+    it("模組層級 reset helper 可清除 defaultRouter 的熔斷狀態", () => {
+      expect(getProviderCircuitState("openai")).toBe("closed")
+      expect(getProviderCircuitSnapshot("gemini").consecutiveFailures).toBe(0)
+      resetProviderCircuitBreaker()
+      expect(getProviderCircuitState("gemini")).toBe("closed")
+    })
+  })
+
+  describe("極短窗對話上下文轉傳", () => {
+    it("有上下文時將 context 傳給 provider，空陣列時省略 context 欄位", async () => {
+      const gemini = fakeGemini()
+      const router = createProviderRouter([fakeOpenAI(), gemini])
+      const context = [{ source: "那罐藍色的", translation: "Botol yang biru." }]
+
+      await router.runTextTranslation("text", "zh", "飯後吃半顆", BASE_ENV, { context })
+      expect(gemini.translateText).toHaveBeenNthCalledWith(
+        1,
+        { mode: "zh", text: "飯後吃半顆", logLabel: "text", context },
+        BASE_ENV,
+        expect.objectContaining({ onFailure: expect.any(Function) })
+      )
+
+      await router.runTextTranslation("text", "zh", "飯後吃半顆", BASE_ENV, { context: [] })
+      expect(gemini.translateText).toHaveBeenNthCalledWith(
+        2,
+        { mode: "zh", text: "飯後吃半顆", logLabel: "text" },
+        BASE_ENV,
+        expect.objectContaining({ onFailure: expect.any(Function) })
+      )
     })
   })
 })

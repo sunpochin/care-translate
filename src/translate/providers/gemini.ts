@@ -31,9 +31,9 @@ export const geminiProvider: TranslationProvider = {
     audio: { segmentMs: 30_000, unitsPerSegment: 5, maxUnits: 10 }
   },
   isConfigured: (env) => Boolean(env.GEMINI_API_KEY),
-  translateText: (request, env) =>
+  translateText: (request, env, options) =>
     callGemini(
-      buildTranslationPrompt(request.mode, request.text),
+      buildTranslationPrompt(request.mode, request.text, request.context),
       env.GEMINI_API_KEY,
       getTextModel(env),
       undefined,
@@ -42,13 +42,10 @@ export const geminiProvider: TranslationProvider = {
       {
         maxOutputTokens: resolveTextTranslationBudget(request.text),
         logLabel: request.logLabel,
-        // 只在呼叫端需要觀測失敗原因（例如金絲雀）時轉接，補上 providerId。
-        onFailure: request.onFailure
-          ? (failure) => request.onFailure?.({ providerId: "gemini", ...failure })
-          : undefined
+        onFailure: options?.onFailure
       }
     ),
-  transcribeAudio: (request, env) =>
+  transcribeAudio: (request, env, options) =>
     callGemini(
       buildAudioTranscriptionPrompt(),
       env.GEMINI_API_KEY,
@@ -56,10 +53,11 @@ export const geminiProvider: TranslationProvider = {
       request.audio,
       {
         maxOutputTokens: OUTPUT_TOKEN_BUDGET.audioTranscript,
-        logLabel: "audio_transcript"
+        logLabel: "audio_transcript",
+        onFailure: options?.onFailure
       }
     ),
-  recognizePhoto: (request, env) =>
+  recognizePhoto: (request, env, options) =>
     callGemini(
       buildPhotoTranslationPrompt(),
       env.GEMINI_API_KEY,
@@ -67,7 +65,8 @@ export const geminiProvider: TranslationProvider = {
       request.photo,
       {
         maxOutputTokens: OUTPUT_TOKEN_BUDGET.photo,
-        logLabel: "photo"
+        logLabel: "photo",
+        onFailure: options?.onFailure
       }
     )
 }

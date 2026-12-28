@@ -1,6 +1,6 @@
-// 檔案用途：驗證 Gemini API adapter 的回應解析、429/503 重試、截斷偵測與失敗分類回報。
-// 所在層：test/gemini，對應 src/gemini/client.ts 的外部服務邊界測試。
-// 主要關聯：使用 mock fetch，不打真實 API；失敗分類供 src/ops/canary.ts 區分瞬斷與設定錯誤。
+// 檔案用途：驗證 Gemini API client 的成功回應解析、x-goog-api-key header 傳遞、錯誤退避重試、逾時／截斷防護、usage log 隱私與失敗分類回報。
+// 所在層：test/gemini，保護 src/gemini/client.ts 的 HTTP 呼叫契約與金鑰不落入 URL 的隱私邊界。
+// 主要關聯：src/translate/providers/gemini.ts、熔斷器與金絲雀依賴這裡的 null 回傳語意與 onFailure 分類，log 對應 src/privacy/logGuard.ts。
 
 import { describe, it, expect, vi, afterEach } from "vitest"
 import { callGemini } from "../../src/gemini/client"
@@ -271,43 +271,99 @@ describe("callGemini", () => {
     expect(requestBody.contents[0].parts).toEqual([{ text: "prompt" }])
   })
 
-  it("classifies HTTP, timeout, and MAX_TOKENS failures via onFailure", async () => {
-    const failures: { kind: string; reason: string; status?: number }[] = []
-    const onFailure = (failure: { kind: string; reason: string; status?: number }) => {
-      failures.push(failure)
-    }
-
+  it("reports failure kinds via onFailure without changing the null return contract", async () => {
+    const onFailure = vi.fn()
     vi.useFakeTimers()
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 503 }))
-    const retryPromise = callGemini("prompt", "fake-key", undefined, undefined, { onFailure })
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 429 }))
+    const retry429 = callGemini("prompt", "fake-key", undefined, undefined, { onFailure })
     await vi.runAllTimersAsync()
-    await retryPromise
+    await expect(retry429).resolves.toBeNull()
+    expect(onFailure).toHaveBeenLastCalledWith("rate_limit")
+    // 單次呼叫內重試用盡後只回報一次，避免一次呼叫就把門檻為 3 的熔斷器打穿。
+    expect(onFailure).toHaveBeenCalledTimes(1)
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 503 }))
+    const retry503 = callGemini("prompt", "fake-key", undefined, undefined, { onFailure })
+    await vi.runAllTimersAsync()
+    await expect(retry503).resolves.toBeNull()
+    expect(onFailure).toHaveBeenLastCalledWith("service_unavailable")
     vi.useRealTimers()
 
+    // 確認 500/502/504/520/522/524 維持 transient_http（408 為 timeout），不會被誤判成永久設定錯誤。
+    for (const status of [500, 502, 504, 520, 522, 524]) {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status }))
+      await expect(
+        callGemini("prompt", "fake-key", undefined, undefined, { onFailure })
+      ).resolves.toBeNull()
+      expect(onFailure).toHaveBeenLastCalledWith("transient_http")
+    }
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 408 }))
+    await expect(
+      callGemini("prompt", "fake-key", undefined, undefined, { onFailure })
+    ).resolves.toBeNull()
+    expect(onFailure).toHaveBeenLastCalledWith("timeout")
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 400 }))
+    await expect(
+      callGemini("prompt", "fake-key", undefined, undefined, { onFailure })
+    ).resolves.toBeNull()
+    expect(onFailure).toHaveBeenLastCalledWith("api_error")
+
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 404 }))
-    await callGemini("prompt", "fake-key", undefined, undefined, { onFailure })
+    await expect(
+      callGemini("prompt", "fake-key", undefined, undefined, { onFailure })
+    ).resolves.toBeNull()
+    expect(onFailure).toHaveBeenLastCalledWith("api_error")
 
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue({
         ok: true,
         json: async () => ({
-          candidates: [{ finishReason: "MAX_TOKENS", content: {} }]
+          candidates: [{ content: { parts: [{ text: "half" }] }, finishReason: "MAX_TOKENS" }]
         })
       })
     )
-    await callGemini("prompt", "fake-key", undefined, undefined, { onFailure })
+    await expect(
+      callGemini("prompt", "fake-key", undefined, undefined, { onFailure })
+    ).resolves.toBeNull()
+    expect(onFailure).toHaveBeenLastCalledWith("truncated")
 
-    const abortError = new Error("aborted")
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) }))
+    await expect(
+      callGemini("prompt", "fake-key", undefined, undefined, { onFailure })
+    ).resolves.toBeNull()
+    expect(onFailure).toHaveBeenLastCalledWith("empty")
+
+    const abortError = new Error("The operation was aborted")
     abortError.name = "AbortError"
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(abortError))
-    await callGemini("prompt", "fake-key", undefined, undefined, { onFailure })
+    await expect(
+      callGemini("prompt", "fake-key", undefined, undefined, { onFailure })
+    ).resolves.toBeNull()
+    expect(onFailure).toHaveBeenLastCalledWith("timeout")
 
-    expect(failures).toEqual([
-      { kind: "transient", reason: "http_503", status: 503 },
-      { kind: "permanent", reason: "http_404", status: 404 },
-      { kind: "output_invalid", reason: "truncated_max_tokens" },
-      { kind: "transient", reason: "timeout" }
-    ])
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("network down")))
+    await expect(
+      callGemini("prompt", "fake-key", undefined, undefined, { onFailure })
+    ).resolves.toBeNull()
+    expect(onFailure).toHaveBeenLastCalledWith("fetch_error")
+  })
+
+  it("sends the Gemini API key in the x-goog-api-key header rather than the URL query string", async () => {
+    const fetchSpy = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        candidates: [{ content: { parts: [{ text: "hasil" }] } }]
+      })
+    })
+    vi.stubGlobal("fetch", fetchSpy)
+
+    await callGemini("prompt", "secret-gemini-key-123")
+
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit]
+    expect(url).not.toContain("key=")
+    expect(url).not.toContain("secret-gemini-key-123")
+    expect((init.headers as Record<string, string>)["x-goog-api-key"]).toBe("secret-gemini-key-123")
   })
 })

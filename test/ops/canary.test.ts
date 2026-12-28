@@ -12,6 +12,7 @@ import {
   evaluateCanaryTranslation,
   runTranslationCanary
 } from "../../src/ops/canary"
+import { resetProviderCircuitBreaker } from "../../src/translate/providerRouter"
 
 const BASE_ENV: Env = {
   LINE_CHANNEL_SECRET: "sec",
@@ -125,6 +126,7 @@ describe("evaluateCanaryTranslation", () => {
 
 describe("runTranslationCanary", () => {
   afterEach(() => {
+    resetProviderCircuitBreaker()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
@@ -196,13 +198,13 @@ describe("runTranslationCanary", () => {
     vi.useRealTimers()
 
     expect(result.healthy).toBe(false)
-    expect(result.healthy === false && result.reason).toContain("transient:gemini:http_429")
+    expect(result.healthy === false && result.reason).toContain("transient:gemini:rate_limit")
     expect(pushCalls(fetchSpy)).toHaveLength(0)
     expect(parseStoredState(kv)).toEqual({
       version: 1,
       consecutiveFailures: 1,
       alerted: false,
-      lastReason: "provider_chain_failed:transient:gemini:http_429",
+      lastReason: "provider_chain_failed:transient:gemini:rate_limit",
       lastKind: "transient",
       updatedAt: "2026-12-29T00:00:00.000Z"
     })
@@ -504,7 +506,8 @@ describe("runTranslationCanary", () => {
     expect(logged).toContain("canary_recovery_delivery_failed")
   })
 
-  it("沒有 BOT_KV 時仍然會告警：讀不到狀態寧可多講一次，也不要靜音", async () => {
+  it("沒有 BOT_KV 時仍然會告警並記錄 canary_state_read_failed：讀不到狀態寧可多講一次，也不要靜音", async () => {
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined)
     const fetchSpy = vi.fn().mockImplementation((url: string) => {
       if (url.includes("generativelanguage.googleapis.com")) {
         return Promise.resolve({ ok: false, status: 500 })
@@ -517,6 +520,35 @@ describe("runTranslationCanary", () => {
 
     expect(pushCalls(fetchSpy)).toHaveLength(1)
     expect(pushText(pushCalls(fetchSpy)[0]!)).toContain("KV 狀態不可用")
+    const logged = logSpy.mock.calls.map((call) => String(call[0])).join("\n")
+    expect(logged).toContain("canary_state_read_failed")
+  })
+
+  it("provider 因熔斷開啟被跳過時仍分類為 transient（circuit_open），不靜默落入 unknown", async () => {
+    vi.useFakeTimers()
+    const kv = createKV()
+    const fetchSpy = vi.fn().mockImplementation((url: string) => {
+      if (url.includes("generativelanguage.googleapis.com")) {
+        return Promise.resolve({ ok: false, status: 503 })
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) })
+    })
+    vi.stubGlobal("fetch", fetchSpy)
+
+    // 第 1 輪失敗 2 次 + 第 2 輪第 1 次失敗後累計達門檻 3 觸發熔斷，第 2 輪第 2 次會回報 circuit_open。
+    const first = runTranslationCanary({ ...BASE_ENV, BOT_KV: kv.binding }, FAST_OPTIONS)
+    await vi.runAllTimersAsync()
+    await first
+    const second = runTranslationCanary({ ...BASE_ENV, BOT_KV: kv.binding }, FAST_OPTIONS)
+    await vi.runAllTimersAsync()
+    const result = await second
+    vi.useRealTimers()
+
+    expect(result.healthy).toBe(false)
+    expect(result.healthy === false && result.reason).toBe(
+      "provider_chain_failed:transient:gemini:circuit_open"
+    )
+    expect(parseStoredState(kv)).toMatchObject({ lastKind: "transient", alerted: true })
   })
 
   it("KV 讀取拋錯時降級不炸裂，記 log 並 fail-loud 告警", async () => {

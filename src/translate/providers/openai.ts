@@ -13,12 +13,15 @@ export const openaiProvider: TranslationProvider = {
   // 只標文字價格（3 units，見 docs/product/payg-pricing-mvp.md）：沒標價的任務等於宣告不支援。
   pricing: { text: 3 },
   isConfigured: (env) => Boolean(env.OPENAI_API_KEY),
-  translateText: (request, env) => {
+  translateText: (request, env, options) => {
     // router 已用 isConfigured 擋掉沒 key 的情況；這裡再守一次，是讓比較腳本直接呼叫 adapter 時也不會送出空 Bearer。
-    if (!env.OPENAI_API_KEY) return Promise.resolve(null)
+    if (!env.OPENAI_API_KEY) {
+      options?.onFailure?.("not_configured")
+      return Promise.resolve(null)
+    }
 
     return callOpenAI(
-      buildTranslationPrompt(request.mode, request.text),
+      buildTranslationPrompt(request.mode, request.text, request.context),
       env.OPENAI_API_KEY,
       env.OPENAI_TEXT_MODEL,
       // 額度依原文長度換算，不再是固定 512：reasoning token 跟譯文共用這個額度，
@@ -26,10 +29,7 @@ export const openaiProvider: TranslationProvider = {
       {
         maxOutputTokens: resolveTextTranslationBudget(request.text),
         logLabel: request.logLabel,
-        // 只在呼叫端需要觀測失敗原因（例如金絲雀）時轉接，補上 providerId。
-        onFailure: request.onFailure
-          ? (failure) => request.onFailure?.({ providerId: "openai", ...failure })
-          : undefined
+        onFailure: options?.onFailure
       }
     )
   }
