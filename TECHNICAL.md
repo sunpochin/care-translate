@@ -196,7 +196,15 @@ LINE Platform → POST /webhook (src/routes/webhook.ts)
 - **不跨請求節流、不告警**：Reply API 不計入 LINE 官方帳號的月訊息則數，每則私訊回一次提示沒有成本；用 KV 跨請求節流會讓下一則私訊又變回沉默。唯一的去重是「同一次 webhook 請求裡同一個人只回一次」（路由層的 `hintedUsers`）：相簿或「貼圖＋文字」會拆成多個事件一起送來，不去重會連續收到好幾份一樣的說明。送給陌生人的說明失敗只記 `group_only_hint_failed`，不推播告警給管理者。
 - **文案**：`GROUP_ONLY_HINT_MESSAGE`（`src/webhook/messages.ts`）刻意不寫推廣期或額度數字，推廣結束後不必改。
 - **連帶影響**：管理者 `/後台` 只在 1:1 聊天回覆，但它排在白名單閘門之後；`ALLOWED_USER_IDS` 有設時，`ALERT_LINE_USER_ID` 本人也必須在名單上，否則會收到這則提示而不是後台卡片。
-- **不做的**：follow（加好友）／join（被拉進群組）事件的歡迎訊息。加好友歡迎詞可以直接在 LINE Official Account Manager 設定，程式再回一次會變成兩則重複訊息。
+- **不做的**：follow（加好友）事件的歡迎訊息。加好友歡迎詞可以直接在 LINE Official Account Manager 設定，程式再回一次會變成兩則重複訊息。群組 `join` 事件改於下方獨立段落處理（不會觸發 OA 歡迎詞）。
+
+## 群組首次拉入（`join` 事件）雙語新手引導卡
+
+把 bot 拉進家庭群組時**不會**觸發 LINE Official Account Manager 的加好友歡迎詞，新家庭常不知道「傳照片後要再按讀取文字」或「語音上限 60 秒」。因此補上 `join` 事件的新手引導卡片，`follow` 則維持沉默避免重複打招呼：
+
+- **解析與授權**：`parseJoinEvents`（`src/line/eventParser.ts`）支援 `group` 與 `room` 來源，略過缺少 `replyToken` 或群組識別的異常事件；路由層（`src/routes/webhook.ts`）沿用既有 `isEventAllowed` 群組白名單與 `runOncePerWebhookEvent` 去重機制，未核准群組維持沉默、重送事件不重複發卡。
+- **零成本與錯誤邊界**：`processJoinEvent`（`src/webhook/groupJoinHandler.ts`）只呼叫 Reply API 送出 `buildGroupJoinWelcomeFlexContainer`（`src/line/flexMessage.ts`），不呼叫模型、不寫入 D1（避免未曾發言的群組產生空租戶列），失敗時只記 log、不推播 Push 告警。
+- **文案與按鈕**：比照 `GROUP_ONLY_HINT_MESSAGE` 刻意不寫推廣期或額度數字，避免未來調整免費額度時漂移；底部按鈕僅使用既有的 `/說明` 與 `/用量`。
 
 ## 翻譯 provider 抽象層（Issue #52）
 

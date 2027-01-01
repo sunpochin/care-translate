@@ -20,6 +20,7 @@
 | --- | --- | --- |
 | Webhook 驗簽、白名單過濾、事件分派 | `src/routes/webhook.ts`、`src/line/signature.ts`、`src/webhook/eventAccess.ts`、`src/line/eventParser.ts` | `test/routes/webhook.test.ts` |
 | 陌生人一對一私訊被擋下時的「請到群組使用」提示（涵蓋貼圖等所有訊息種類） | `src/webhook/groupOnlyHint.ts`（判斷與送出）、`src/line/eventParser.ts` 的 `parseMessageEventSources`、`src/webhook/messages.ts` 的 `GROUP_ONLY_HINT_MESSAGE` | `test/webhook/groupOnlyHint.test.ts`、`test/routes/webhook.test.ts`、`test/line/eventParser.test.ts` |
+| 群組首次拉入雙語新手引導卡（`join` 事件；`follow` 維持沉默） | `src/webhook/groupJoinHandler.ts`、`src/line/eventParser.ts` 的 `parseJoinEvents`、`src/line/flexMessage.ts` 的 `buildGroupJoinWelcomeFlexContainer` | `test/webhook/groupJoinHandler.test.ts`、`test/line/eventParser.test.ts`、`test/line/flexMessage.test.ts`、`test/routes/webhook.test.ts` |
 | 文字訊息翻譯流程 | `src/webhook/textHandler.ts` → `src/translate/providerRouter.ts` | `test/webhook/textHandler.test.ts` |
 | 極短窗對話上下文（`SHORT_CONTEXT_ENABLED`，KV 180s TTL，預設關閉） | `src/translate/shortContext.ts`、`src/config/env.ts`（`isShortContextEnabled`）、`src/gemini/prompt.ts` | `test/translate/shortContext.test.ts`、`test/gemini/prompt.test.ts`、`test/webhook/textHandler.test.ts` |
 | 語音轉錄＋翻譯流程 | `src/webhook/audioHandler.ts`、`src/translate/audioReply.ts` | `test/webhook/audioHandler.test.ts`、`test/translate/audioReply.test.ts` |

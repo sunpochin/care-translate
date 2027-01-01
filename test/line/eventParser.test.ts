@@ -1,4 +1,4 @@
-// 檔案用途：驗證 LINE webhook body 解析成文字、語音、照片事件與不分種類訊息來源的形狀轉換。
+// 檔案用途：驗證 LINE webhook body 解析成文字、語音、照片、群組 join 事件與不分種類訊息來源的形狀轉換。
 // 所在層：test/line，只保護 src/line/eventParser.ts，不涉及白名單或任何 API 呼叫。
 // 主要關聯：型別來自 src/line/types.ts；路由層的整合行為在 test/routes/webhook.test.ts。
 
@@ -7,6 +7,7 @@ import {
   parseTextEvents,
   parseAudioEvents,
   parseImageEvents,
+  parseJoinEvents,
   parseMessageEventSources
 } from "../../src/line/eventParser"
 import type { LineWebhookBody } from "../../src/line/types"
@@ -361,5 +362,57 @@ describe("parseMessageEventSources", () => {
     }
 
     expect(parseMessageEventSources(body)).toEqual([])
+  })
+})
+
+describe("parseJoinEvents", () => {
+  it("解析 group 與 room join 事件，並保留 eventId 與 isRedelivery", () => {
+    const body: LineWebhookBody = {
+      destination: "x",
+      events: [
+        {
+          type: "join",
+          replyToken: "r-group",
+          webhookEventId: "W-group",
+          source: { type: "group", groupId: "G-1" }
+        },
+        {
+          type: "join",
+          replyToken: "r-room",
+          webhookEventId: "W-room",
+          deliveryContext: { isRedelivery: true },
+          source: { type: "room", roomId: "R-1" }
+        },
+        {
+          type: "follow",
+          replyToken: "r-follow",
+          source: { type: "user", userId: "U-1" }
+        },
+        {
+          type: "message",
+          replyToken: "r-msg",
+          source: { type: "group", groupId: "G-1", userId: "U-1" },
+          message: { type: "text", id: "m1", text: "halo" }
+        }
+      ]
+    }
+
+    expect(parseJoinEvents(body)).toEqual([
+      { replyToken: "r-group", groupId: "G-1", eventId: "W-group" },
+      { replyToken: "r-room", groupId: "R-1", eventId: "W-room", isRedelivery: true }
+    ])
+  })
+
+  it("略過缺少 replyToken 或缺少 groupId／roomId 的異常 join 事件", () => {
+    const body: LineWebhookBody = {
+      destination: "x",
+      events: [
+        { type: "join", source: { type: "group", groupId: "G-1" } },
+        { type: "join", replyToken: "", source: { type: "group", groupId: "G-2" } },
+        { type: "join", replyToken: "r-no-group", source: { type: "user", userId: "U-1" } }
+      ]
+    }
+
+    expect(parseJoinEvents(body)).toEqual([])
   })
 })

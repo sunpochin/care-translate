@@ -749,4 +749,131 @@ describe("POST /webhook 路由與授權", () => {
     )
     expect(geminiCalls).toHaveLength(1)
   })
+
+  it("sends bilingual onboarding Flex card on group join event in open-group mode without calling Gemini or D1", async () => {
+    const fetchSpy = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) })
+    vi.stubGlobal("fetch", fetchSpy)
+    const prepareSpy = vi.fn()
+    const { ctx, waitForBackgroundTasks } = createExecutionContext()
+
+    const rawBody = JSON.stringify({
+      destination: "x",
+      events: [
+        {
+          type: "join",
+          replyToken: "reply-join-open",
+          webhookEventId: "evt-join-open-1",
+          source: { type: "group", groupId: "G-new-family" }
+        }
+      ]
+    })
+
+    const response = await app.request(
+      "/webhook",
+      {
+        method: "POST",
+        headers: {
+          "x-line-signature": await signBody(rawBody),
+          "Content-Type": "application/json"
+        },
+        body: rawBody
+      },
+      { ...TEST_ENV, DB: { prepare: prepareSpy } as unknown as D1Database },
+      ctx
+    )
+    await waitForBackgroundTasks()
+
+    expect(response.status).toBe(200)
+    expect(prepareSpy).not.toHaveBeenCalled()
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit]
+    expect(url).toContain("message/reply")
+    const body = JSON.parse(String(init.body))
+    expect(body.messages[0].type).toBe("flex")
+    expect(body.messages[0].contents.type).toBe("bubble")
+  })
+
+  it("respects ALLOWED_GROUP_IDS for join events", async () => {
+    const fetchSpy = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) })
+    vi.stubGlobal("fetch", fetchSpy)
+    const env = { ...TEST_ENV, ALLOWED_GROUP_IDS: "G-allowed" }
+
+    const sendJoin = async (groupId: string, replyToken: string) => {
+      const { ctx, waitForBackgroundTasks } = createExecutionContext()
+      const rawBody = JSON.stringify({
+        destination: "x",
+        events: [{ type: "join", replyToken, source: { type: "group", groupId } }]
+      })
+      const response = await app.request(
+        "/webhook",
+        {
+          method: "POST",
+          headers: {
+            "x-line-signature": await signBody(rawBody),
+            "Content-Type": "application/json"
+          },
+          body: rawBody
+        },
+        env,
+        ctx
+      )
+      expect(response.status).toBe(200)
+      await waitForBackgroundTasks()
+    }
+
+    await sendJoin("G-blocked", "r-blocked")
+    expect(fetchSpy).not.toHaveBeenCalled()
+
+    await sendJoin("G-allowed", "r-allowed")
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    expect(fetchSpy.mock.calls[0]![0] as string).toContain("message/reply")
+  })
+
+  it("processes a redelivered join webhookEventId only once when BOT_KV is configured", async () => {
+    const store = new Map<string, string>()
+    const kv = {
+      get: vi.fn(async (k: string) => store.get(k) ?? null),
+      put: vi.fn(async (k: string, v: string) => {
+        store.set(k, v)
+      })
+    } as unknown as KVNamespace
+    const fetchSpy = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) })
+    vi.stubGlobal("fetch", fetchSpy)
+
+    const sendJoin = async (isRedelivery: boolean) => {
+      const { ctx, waitForBackgroundTasks } = createExecutionContext()
+      const rawBody = JSON.stringify({
+        destination: "x",
+        events: [
+          {
+            type: "join",
+            replyToken: isRedelivery ? "r-join-2" : "r-join-1",
+            webhookEventId: "evt-join-redelivery-1",
+            deliveryContext: { isRedelivery },
+            source: { type: "group", groupId: "G-1" }
+          }
+        ]
+      })
+      const response = await app.request(
+        "/webhook",
+        {
+          method: "POST",
+          headers: {
+            "x-line-signature": await signBody(rawBody),
+            "Content-Type": "application/json"
+          },
+          body: rawBody
+        },
+        { ...TEST_ENV, BOT_KV: kv },
+        ctx
+      )
+      expect(response.status).toBe(200)
+      await waitForBackgroundTasks()
+    }
+
+    await sendJoin(false)
+    await sendJoin(true)
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+  })
 })

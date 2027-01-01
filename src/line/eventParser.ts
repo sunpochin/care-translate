@@ -1,4 +1,4 @@
-// 檔案用途：把 LINE webhook body 解析成各流程需要的精簡事件（文字、語音、照片，以及不分種類的訊息來源）。
+// 檔案用途：把 LINE webhook body 解析成各流程需要的精簡事件（文字、語音、照片、群組 join，以及不分種類的訊息來源）。
 // 所在層：src/line，是 LINE 通道的解析層，只做形狀轉換，不判斷白名單也不呼叫任何 API。
 // 主要關聯：型別定義在 src/line/types.ts；src/routes/webhook.ts 是唯一的呼叫端。
 
@@ -7,6 +7,7 @@ import type {
   LineWebhookBody,
   ParsedAudioEvent,
   ParsedImageEvent,
+  ParsedJoinEvent,
   ParsedMessageSource,
   ParsedTextEvent
 } from "./types"
@@ -114,4 +115,29 @@ export const parseMessageEventSources = (body: LineWebhookBody): ParsedMessageSo
         groupId: extractGroupId(messageEvent.source ?? {})
       }
     })
+}
+
+// 只解析帶有非空 replyToken 與 groupId／roomId 的 join 事件：
+// 少了群組識別的異常事件直接略過，避免誤進一對一私訊授權路徑。
+export const parseJoinEvents = (body: LineWebhookBody): ParsedJoinEvent[] => {
+  const events: ParsedJoinEvent[] = []
+  for (const event of body.events) {
+    if (event.type !== "join" || typeof event.replyToken !== "string" || !event.replyToken) {
+      continue
+    }
+    const joinEvent = event as {
+      webhookEventId?: string
+      deliveryContext?: { isRedelivery?: boolean }
+      source?: { groupId?: string; roomId?: string }
+    }
+    const groupId = extractGroupId(joinEvent.source ?? {})
+    if (!groupId) continue
+    events.push({
+      replyToken: event.replyToken,
+      groupId,
+      ...(joinEvent.webhookEventId ? { eventId: joinEvent.webhookEventId } : {}),
+      ...(joinEvent.deliveryContext?.isRedelivery ? { isRedelivery: true } : {})
+    })
+  }
+  return events
 }

@@ -1,4 +1,4 @@
-// 檔案用途：驗證用量、訂閱、說明、加值與藥袋／回診單辨識 LINE Flex Message 卡片的結構、中印雙語文字與安全 fallback 邊界。
+// 檔案用途：驗證用量、訂閱、說明、群組新手引導、加值與藥袋／回診單辨識 LINE Flex Message 卡片的結構、中印雙語文字與安全 fallback 邊界。
 // 所在層：test/line，保護 src/line/flexMessage.ts 的卡片組裝邏輯不因欄位調整而漂移。
 // 主要關聯：以型別相容的假資料呼叫 src/line/flexMessage.ts 的 build* 函式，不牽涉 D1／KV 或 LINE API。
 
@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest"
 import {
   PHOTO_FLEX_MAX_ALT_TEXT_LENGTH,
   PHOTO_FLEX_MAX_SECTION_LENGTH,
+  buildGroupJoinWelcomeFlexContainer,
   buildHelpFlexContainer,
   buildPhotoRecognitionFlexMessage,
   buildSubscribeFlexContainer,
@@ -142,6 +143,27 @@ describe("LINE Flex Message Builders", () => {
     expect(JSON.stringify(flex)).toContain("/訂閱")
     expect(JSON.stringify(flex)).toContain("/說明")
     expect(JSON.stringify(flex)).toContain("/加值")
+  })
+
+  it("應正確產生群組 join 雙語新手引導 Flex Card，不含推廣期額度數字並只使用既有指令按鈕", () => {
+    const flex = buildGroupJoinWelcomeFlexContainer()
+    const json = JSON.stringify(flex)
+    expect(flex.type).toBe("bubble")
+    expect(json).toContain("60 秒")
+    expect(json).toContain("Baca Teks")
+    expect(json).not.toContain("300 units")
+    expect(json).not.toContain("100 句")
+
+    const footerButtons = (
+      flex.footer as {
+        contents: Array<{ type: string; action: { type: string; label: string; text: string } }>
+      }
+    ).contents
+    expect(footerButtons.map((btn) => btn.action.text)).toEqual(["/說明", "/用量"])
+    for (const btn of footerButtons) {
+      expect(btn.action.type).toBe("message")
+      expect(btn.action.label.length).toBeLessThanOrEqual(40)
+    }
   })
 
   it("用量卡片應顯示預付餘額，並在有紀錄時列出最近扣量", () => {
