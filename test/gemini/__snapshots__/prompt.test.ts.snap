@@ -23,6 +23,8 @@ exports[`buildTranslationPrompt > matches the snapshot for the 充足的休息 c
 
 表達關心或期望時，優先用「ingin」（希望、想要）取代「butuh」（需要、必須），因為「butuh」聽起來像上對下的要求、有壓力感，「ingin」比較像體貼的心意。例如「我需要你有充足的休息」應翻成「Saya benar-benar ingin Anda cukup istirahat」，不要翻成「Saya benar-benar butuh Anda istirahat yang cukup」。
 
+保留否定語氣：遇到「不會」「不用」「不要」「別」「沒有」「不是」「還沒」等否定句時，必須保留對應的否定詞（如「tidak」「tidak ada」「tidak usah」「jangan」「bukan」「belum」），不可在客氣緩衝後把否定漏掉。例如「不會打擾」應翻成「Tidak apa-apa, tidak mengganggu」或「Tidak mengganggu」，不要翻成「Tidak apa-apa, mengganggu」。
+
 其他用字慣例：
 - 「其他印尼人」翻成「sesama orang Indonesia」
 - 「不會扣加班費」翻成「tidak akan memotong uang lembur Anda」
