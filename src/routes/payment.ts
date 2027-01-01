@@ -7,7 +7,7 @@
 import { Hono } from "hono"
 import type { Env } from "../config/env"
 import { isPaymentsEnabled } from "../config/env"
-import { buildPaymentHtmlCsp, generateCspNonce } from "./securityHeaders"
+import { buildPaymentHtmlCsp, extractSafeOrigin, generateCspNonce } from "./securityHeaders"
 import { safeLog } from "../privacy/logGuard"
 import {
   createNewebPayTrade,
@@ -454,6 +454,14 @@ paymentRoute.post("/payment/checkout", async (c) => {
     return c.html(UNAVAILABLE_PAGE, 503)
   }
 
+  // 在建單前先驗證金流跳轉網址，避免誤設非 https（非本機 loopback）網址時，
+  // CSP form-action 會濾掉該 origin 導致瀏覽器擋下自動提交，卻已留下 pending 訂單佔住月上限。
+  const gatewayUrl = c.env.NEWEBPAY_PAY_GATEWAY_URL ?? DEFAULT_GATEWAY_URL
+  if (!extractSafeOrigin(gatewayUrl)) {
+    safeLog({ type: "payment_gateway_url_invalid" })
+    return c.html(UNAVAILABLE_PAGE, 503)
+  }
+
   const orderId = generateOrderId()
   // 同一個 now 算上限範圍與說明頁的重置日期，避免剛好跨過午夜時兩邊講的是不同月份。
   const now = new Date()
@@ -495,7 +503,6 @@ paymentRoute.post("/payment/checkout", async (c) => {
   )
 
   safeLog({ type: "payment_checkout_created", detail: orderId })
-  const gatewayUrl = c.env.NEWEBPAY_PAY_GATEWAY_URL ?? DEFAULT_GATEWAY_URL
   const scriptNonce = generateCspNonce()
   return c.html(renderGatewayForm(gatewayUrl, trade, scriptNonce), 200, {
     "Content-Security-Policy": buildPaymentHtmlCsp({

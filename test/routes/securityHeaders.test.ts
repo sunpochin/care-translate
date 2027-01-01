@@ -2,9 +2,11 @@
 // 所在層：test/routes；針對 Layer 3 DAST 發現之缺漏標頭提供回歸保護。
 // 主要關聯：src/index.ts、src/routes/securityHeaders.ts、src/routes/payment.ts。
 
-import { describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import app from "../../src/index"
 import { buildPaymentHtmlCsp } from "../../src/routes/securityHeaders"
+import { signCheckoutLink } from "../../src/payment/checkoutLink"
+import { createTestD1, fakeLineUserId, type TestD1 } from "../helpers/d1"
 import type { Env } from "../../src/config/env"
 
 const makeEnv = (overrides: Partial<Env> = {}): Env =>
@@ -71,5 +73,82 @@ describe("securityHeadersMiddleware", () => {
     expect(csp).toContain("form-action 'self' https://ccore.newebpay.com")
     expect(csp).not.toContain("javascript:")
     expect(csp).not.toContain("evil.example")
+  })
+})
+
+describe("POST /payment/checkout CSP & gateway validation", () => {
+  let d1: TestD1
+  const checkoutSecret = "mock-checkout-secret-at-least-32-bytes-long"
+
+  beforeAll(async () => {
+    d1 = await createTestD1()
+  }, 30_000)
+
+  afterAll(async () => {
+    await d1?.dispose()
+  })
+
+  const postCheckout = async (tenantId: string, envOverrides: Partial<Env> = {}) => {
+    const signed = await signCheckoutLink(tenantId, checkoutSecret)
+    return app.request(
+      "http://localhost/payment/checkout",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          tenantId,
+          exp: signed.exp,
+          sig: signed.sig,
+          productId: "pack_100"
+        }).toString()
+      },
+      makeEnv({
+        DB: d1.db,
+        CHECKOUT_LINK_SECRET: checkoutSecret,
+        PUBLIC_APP_ORIGIN: "https://example.test",
+        ...envOverrides
+      })
+    )
+  }
+
+  it("rejects unsafe gateway URL with 503 before creating a pending order", async () => {
+    const tenantId = fakeLineUserId()
+    const res = await postCheckout(tenantId, {
+      NEWEBPAY_PAY_GATEWAY_URL: "http://evil.example/pay"
+    })
+    expect(res.status).toBe(503)
+    expect(res.headers.get("Content-Security-Policy")).toContain("script-src 'none'")
+
+    const row = await d1.db
+      .prepare("SELECT COUNT(*) AS n FROM prepaid_orders WHERE tenant_id = ?")
+      .bind(tenantId)
+      .first<{ n: number }>()
+    expect(row?.n).toBe(0)
+  })
+
+  it("emits matching per-request script nonce and gateway origin in CSP on successful checkout", async () => {
+    const firstTenant = fakeLineUserId()
+    const secondTenant = fakeLineUserId()
+
+    const firstRes = await postCheckout(firstTenant)
+    expect(firstRes.status).toBe(200)
+    const firstCsp = firstRes.headers.get("Content-Security-Policy") ?? ""
+    const firstHtml = await firstRes.text()
+    const firstMatch = firstHtml.match(/<script nonce="([^"]+)">/)
+    expect(firstMatch?.[1]).toBeTruthy()
+    const firstNonce = firstMatch![1]
+    expect(firstCsp).toContain(`script-src 'nonce-${firstNonce}'`)
+    expect(firstCsp).toContain("form-action 'self' https://ccore.newebpay.com")
+    expect(firstCsp).not.toContain("script-src 'unsafe-inline'")
+
+    const secondRes = await postCheckout(secondTenant)
+    expect(secondRes.status).toBe(200)
+    const secondCsp = secondRes.headers.get("Content-Security-Policy") ?? ""
+    const secondHtml = await secondRes.text()
+    const secondMatch = secondHtml.match(/<script nonce="([^"]+)">/)
+    expect(secondMatch?.[1]).toBeTruthy()
+    const secondNonce = secondMatch![1]
+    expect(secondCsp).toContain(`script-src 'nonce-${secondNonce}'`)
+    expect(secondNonce).not.toBe(firstNonce)
   })
 })
