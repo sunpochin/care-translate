@@ -1,17 +1,22 @@
-// 檔案用途：驗證用量、訂閱、說明、加值與藥袋／回診單辨識 LINE Flex Message 卡片的結構、中印雙語文字與安全 fallback 邊界。
+// 檔案用途：驗證用量、訂閱、說明、常用短句快捷選單、加值與藥袋／回診單辨識 LINE Flex Message 卡片的結構、中印雙語文字與安全 fallback 邊界。
 // 所在層：test/line，保護 src/line/flexMessage.ts 的卡片組裝邏輯不因欄位調整而漂移。
-// 主要關聯：以型別相容的假資料呼叫 src/line/flexMessage.ts 的 build* 函式，不牽涉 D1／KV 或 LINE API。
+// 主要關聯：以型別相容的假資料呼叫 src/line/flexMessage.ts 的 build* 函式，並交叉驗證 src/translate/commonPhrases.ts 與 src/translate/safetyGuard.ts。
 
 import { describe, expect, it } from "vitest"
 import {
+  COMMON_PHRASES_FLEX_MAX_LABEL_LENGTH,
+  COMMON_PHRASES_FLEX_MAX_PAYLOAD_BYTES,
   PHOTO_FLEX_MAX_ALT_TEXT_LENGTH,
   PHOTO_FLEX_MAX_SECTION_LENGTH,
+  buildCommonPhrasesFlexContainer,
   buildHelpFlexContainer,
   buildPhotoRecognitionFlexMessage,
   buildSubscribeFlexContainer,
   buildTopUpFlexContainer,
   buildUsageFlexContainer
 } from "../../src/line/flexMessage"
+import { translateCommonPhrase } from "../../src/translate/commonPhrases"
+import { detectDangerSignals } from "../../src/translate/safetyGuard"
 import { PHOTO_UNCLEAR_PROMPT_HINT } from "../../src/translate/photoGuard"
 
 describe("LINE Flex Message Builders", () => {
@@ -139,9 +144,40 @@ describe("LINE Flex Message Builders", () => {
     const flex = buildHelpFlexContainer()
     expect(flex.type).toBe("bubble")
     expect(JSON.stringify(flex)).toContain("/用量")
+    expect(JSON.stringify(flex)).toContain("/常用語")
     expect(JSON.stringify(flex)).toContain("/訂閱")
     expect(JSON.stringify(flex)).toContain("/說明")
     expect(JSON.stringify(flex)).toContain("/加值")
+  })
+
+  it("應正確產生 /常用語 4 頁雙語 Carousel 且所有按鈕皆命中本地短句表與符合 LINE 上限", () => {
+    const carousel = buildCommonPhrasesFlexContainer()
+    expect(carousel.type).toBe("carousel")
+
+    const bubbles = carousel.contents as Array<{
+      type: string
+      body: {
+        contents: Array<{ type: string; action?: { type: string; label: string; text: string } }>
+      }
+    }>
+    expect(bubbles).toHaveLength(4)
+
+    const payloadBytes = new TextEncoder().encode(JSON.stringify(carousel)).byteLength
+    expect(payloadBytes).toBeLessThanOrEqual(COMMON_PHRASES_FLEX_MAX_PAYLOAD_BYTES)
+
+    for (const bubble of bubbles) {
+      expect(bubble.type).toBe("bubble")
+      const buttons = bubble.body.contents.filter((node) => node.type === "button")
+      expect(buttons.length).toBeGreaterThanOrEqual(2)
+      for (const button of buttons) {
+        expect(button.action?.type).toBe("message")
+        expect(button.action!.label.length).toBeLessThanOrEqual(
+          COMMON_PHRASES_FLEX_MAX_LABEL_LENGTH
+        )
+        expect(translateCommonPhrase(button.action!.text), button.action!.text).not.toBeNull()
+        expect(detectDangerSignals(button.action!.text), button.action!.text).toEqual([])
+      }
+    }
   })
 
   it("用量卡片應顯示預付餘額，並在有紀錄時列出最近扣量", () => {

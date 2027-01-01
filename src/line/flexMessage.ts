@@ -1,6 +1,6 @@
-// 檔案用途：組裝用量、訂閱、說明、加值、管理者後台統計與藥袋／回診單照片辨識的 LINE Flex Message 卡片，所有使用者可見文字皆中印雙語並列。
+// 檔案用途：組裝用量、訂閱、說明、常用短句快捷選單、加值、管理者後台統計與藥袋／回診單照片辨識的 LINE Flex Message 卡片，所有使用者可見文字皆中印雙語並列。
 // 所在層：src/line，純資料組裝（Record<string, unknown> 泡泡結構），不呼叫任何外部 API。
-// 主要關聯：被 src/webhook/textCommands.ts 與 src/webhook/photoHandler.ts 呼叫，資料分別來自 src/auth/quota.ts、src/db/ledger.ts、src/db/products.ts、src/db/adminStats.ts、src/billing/topUpCap.ts、src/translate/photoGuard.ts 與 src/translate/safetyGuard.ts。
+// 主要關聯：被 src/webhook/textCommands.ts 與 src/webhook/photoHandler.ts 呼叫，資料分別來自 src/auth/quota.ts、src/db/ledger.ts、src/db/products.ts、src/db/adminStats.ts、src/billing/topUpCap.ts、src/translate/commonPhrases.ts、src/translate/photoGuard.ts 與 src/translate/safetyGuard.ts。
 
 import { DAILY_LIMIT_UNITS, FREE_MONTHLY_LIMIT_UNITS, type QuotaCheckResult } from "../auth/quota"
 import type { RecentUsageEvent } from "../db/ledger"
@@ -15,6 +15,11 @@ import {
   isUnclearPhotoResult
 } from "../translate/photoGuard"
 import { URGENT_WARNING } from "../translate/safetyGuard"
+import { getCommonPhraseMenuGroups, type CommonPhrase } from "../translate/commonPhrases"
+
+// LINE Flex button action.label 官方上限為 40 字元；carousel 官方上限 50 KB，保守壓在 30,000 UTF-8 bytes 留足餘裕。
+export const COMMON_PHRASES_FLEX_MAX_LABEL_LENGTH = 40
+export const COMMON_PHRASES_FLEX_MAX_PAYLOAD_BYTES = 30_000
 
 // LINE Flex 欄位安全上限：寧可提早退回純文字保留完整藥袋內容，也不要截斷關鍵劑量或觸發 API 400。
 export const PHOTO_FLEX_MAX_ALT_TEXT_LENGTH = 400
@@ -463,6 +468,13 @@ export const buildHelpFlexContainer = (): Record<string, unknown> => {
             },
             {
               type: "text",
+              text: "• /常用語 (kalimat) ：免費常用照護短句快捷選單",
+              size: "xs",
+              weight: "bold",
+              color: "#333333"
+            },
+            {
+              type: "text",
               text: "• /訂閱 (langganan) ：檢視與升級付費方案",
               size: "xs",
               weight: "bold",
@@ -494,6 +506,106 @@ export const buildHelpFlexContainer = (): Record<string, unknown> => {
         }
       ]
     }
+  }
+}
+
+// 按鈕顯示文字僅將印尼文句首轉成大寫提升閱讀性，實際送出的 action.text 仍維持 phrase.source 原文，
+// 確保點擊按鈕送回 webhook 時百分之百命中本地短句表。
+const formatQuickPhraseLabel = (phrase: CommonPhrase): string => {
+  const display =
+    phrase.mode === "id"
+      ? phrase.source.replace(/^[a-z]/, (char) => char.toUpperCase())
+      : phrase.source
+  return display.length > COMMON_PHRASES_FLEX_MAX_LABEL_LENGTH
+    ? `${display.slice(0, COMMON_PHRASES_FLEX_MAX_LABEL_LENGTH - 1)}…`
+    : display
+}
+
+const buildQuickPhraseButton = (phrase: CommonPhrase): Record<string, unknown> => ({
+  type: "button",
+  style: "secondary",
+  height: "sm",
+  action: {
+    type: "message",
+    label: formatQuickPhraseLabel(phrase),
+    text: phrase.source
+  }
+})
+
+// 建立 /常用語（/kalimat）4 頁雙語互動快捷 Carousel；直接由 COMMON_PHRASES 標記 quickMenu 的詞條產生，
+// 讓看護與家屬不需背誦或手動打字，點一下按鈕即可送出短句並 0 unit 本地秒回翻譯。
+export const buildCommonPhrasesFlexContainer = (): Record<string, unknown> => {
+  const groups = getCommonPhraseMenuGroups()
+  const contents = groups.map((group) => ({
+    type: "bubble",
+    size: "kilo",
+    header: {
+      type: "box",
+      layout: "vertical",
+      backgroundColor: group.headerColor,
+      paddingAll: "md",
+      contents: [
+        {
+          type: "text",
+          text: group.titleZh,
+          weight: "bold",
+          size: "md",
+          color: "#FFFFFF"
+        },
+        {
+          type: "text",
+          text: group.titleId,
+          size: "xs",
+          color: "#F0F4F8"
+        }
+      ]
+    },
+    body: {
+      type: "box",
+      layout: "vertical",
+      spacing: "sm",
+      paddingAll: "md",
+      contents: [
+        {
+          type: "text",
+          text: "🇹🇼 中文傳給看護",
+          size: "xs",
+          weight: "bold",
+          color: "#555555"
+        },
+        ...group.zhPhrases.map(buildQuickPhraseButton),
+        {
+          type: "text",
+          text: "🇮🇩 印尼文傳給雇主",
+          size: "xs",
+          weight: "bold",
+          color: "#555555",
+          margin: "sm"
+        },
+        ...group.idPhrases.map(buildQuickPhraseButton)
+      ]
+    },
+    footer: {
+      type: "box",
+      layout: "vertical",
+      paddingAll: "sm",
+      backgroundColor: "#FAFAFA",
+      contents: [
+        {
+          type: "text",
+          text: "點按鈕免費秒翻（0 units）/ Ketuk untuk terjemahan gratis instan",
+          size: "xxs",
+          color: "#666666",
+          wrap: true,
+          align: "center"
+        }
+      ]
+    }
+  }))
+
+  return {
+    type: "carousel",
+    contents
   }
 }
 
