@@ -1,6 +1,6 @@
 // 檔案用途：維護居家照護高頻固定短句的本地雙向對照表，於命中時免呼叫外部 LLM 直接回覆。
 // 所在層：src/translate，提供確定性的零成本本地翻譯查表能力。
-// 主要關聯：被 src/webhook/textHandler.ts 與 src/webhook/audioHandler.ts 呼叫；
+// 主要關聯：被 src/webhook/textHandler.ts 與 src/webhook/audioHandler.ts 呼叫，並由 src/line/flexMessage.ts 產生 /常用語 快捷卡片；
 //          收錄短句須與 src/translate/safetyGuard.ts 危險訊號規則及 src/webhook/textCommands.ts 指令保持不衝突。
 
 export type CommonPhraseCategory =
@@ -11,7 +11,49 @@ export interface CommonPhrase {
   mode: "zh" | "id"
   source: string
   translation: string
+  // 標記是否出現在 /常用語（/kalimat）互動快捷卡片；維持同一份陣列為單一真相來源，避免卡片按鈕與查表各自維護而漂移。
+  quickMenu?: boolean
 }
+
+export interface CommonPhraseMenuCategory {
+  category: CommonPhraseCategory
+  titleZh: string
+  titleId: string
+  headerColor: string
+}
+
+export interface CommonPhraseMenuGroup extends CommonPhraseMenuCategory {
+  zhPhrases: CommonPhrase[]
+  idPhrases: CommonPhrase[]
+}
+
+// 快捷選單四大分類順序：把最攸關用藥安全與日常照護的類別放前兩頁，看護與雇主打開卡片就能先看到。
+export const COMMON_PHRASE_MENU_CATEGORIES: readonly CommonPhraseMenuCategory[] = [
+  {
+    category: "medication_vitals",
+    titleZh: "💊 用藥與量測",
+    titleId: "Obat & Cek Kesehatan",
+    headerColor: "#00897B"
+  },
+  {
+    category: "daily_care",
+    titleZh: "🍽️ 日常照護",
+    titleId: "Perawatan Harian",
+    headerColor: "#1E88E5"
+  },
+  {
+    category: "outing_hospital",
+    titleZh: "🏥 外出與回診",
+    titleId: "Keluar & Rumah Sakit",
+    headerColor: "#5C6BC0"
+  },
+  {
+    category: "courtesy",
+    titleZh: "🙏 禮貌與應答",
+    titleId: "Sopan Santun",
+    headerColor: "#43A047"
+  }
+]
 
 const TRAILING_PUNCTUATION = /[\s\u3000?.。，,！!？]+$/
 const TRAILING_QUESTION = /[?？][\s\u3000?.。，,！!？]*$/
@@ -44,7 +86,8 @@ export const COMMON_PHRASES: readonly CommonPhrase[] = [
     category: "courtesy",
     mode: "zh",
     source: "好的",
-    translation: "Baik."
+    translation: "Baik.",
+    quickMenu: true
   },
   {
     category: "courtesy",
@@ -56,13 +99,15 @@ export const COMMON_PHRASES: readonly CommonPhrase[] = [
     category: "courtesy",
     mode: "zh",
     source: "請喝一點水",
-    translation: "Tolong minum sedikit air."
+    translation: "Tolong minum sedikit air.",
+    quickMenu: true
   },
   {
     category: "courtesy",
     mode: "zh",
     source: "謝謝你",
-    translation: "Terima kasih."
+    translation: "Terima kasih.",
+    quickMenu: true
   },
   {
     category: "courtesy",
@@ -80,7 +125,8 @@ export const COMMON_PHRASES: readonly CommonPhrase[] = [
     category: "courtesy",
     mode: "id",
     source: "baik",
-    translation: "好的。"
+    translation: "好的。",
+    quickMenu: true
   },
   {
     category: "courtesy",
@@ -110,13 +156,15 @@ export const COMMON_PHRASES: readonly CommonPhrase[] = [
     category: "courtesy",
     mode: "id",
     source: "sama-sama",
-    translation: "不客氣。"
+    translation: "不客氣。",
+    quickMenu: true
   },
   {
     category: "courtesy",
     mode: "id",
     source: "terima kasih",
-    translation: "謝謝你。"
+    translation: "謝謝你。",
+    quickMenu: true
   },
   {
     category: "courtesy",
@@ -130,7 +178,8 @@ export const COMMON_PHRASES: readonly CommonPhrase[] = [
     category: "medication_vitals",
     mode: "zh",
     source: "請記得量血壓",
-    translation: "Tolong ingat untuk mengukur tekanan darah."
+    translation: "Tolong ingat untuk mengukur tekanan darah.",
+    quickMenu: true
   },
   {
     category: "medication_vitals",
@@ -142,7 +191,8 @@ export const COMMON_PHRASES: readonly CommonPhrase[] = [
     category: "medication_vitals",
     mode: "zh",
     source: "請記得吃藥",
-    translation: "Tolong ingat untuk minum obat."
+    translation: "Tolong ingat untuk minum obat.",
+    quickMenu: true
   },
   {
     category: "medication_vitals",
@@ -160,7 +210,8 @@ export const COMMON_PHRASES: readonly CommonPhrase[] = [
     category: "medication_vitals",
     mode: "zh",
     source: "已經吃藥了嗎？",
-    translation: "Sudah minum obat?"
+    translation: "Sudah minum obat?",
+    quickMenu: true
   },
   {
     category: "medication_vitals",
@@ -232,7 +283,8 @@ export const COMMON_PHRASES: readonly CommonPhrase[] = [
     category: "medication_vitals",
     mode: "id",
     source: "sudah minum obat?",
-    translation: "已經吃藥了嗎？"
+    translation: "已經吃藥了嗎？",
+    quickMenu: true
   },
   {
     category: "medication_vitals",
@@ -256,13 +308,15 @@ export const COMMON_PHRASES: readonly CommonPhrase[] = [
     category: "medication_vitals",
     mode: "id",
     source: "belum minum obat",
-    translation: "還沒吃藥。"
+    translation: "還沒吃藥。",
+    quickMenu: true
   },
   {
     category: "medication_vitals",
     mode: "id",
     source: "baru minum obat",
-    translation: "剛吃完藥。"
+    translation: "剛吃完藥。",
+    quickMenu: true
   },
   {
     category: "medication_vitals",
@@ -384,7 +438,8 @@ export const COMMON_PHRASES: readonly CommonPhrase[] = [
     category: "daily_care",
     mode: "zh",
     source: "已經換尿布了嗎？",
-    translation: "Sudah ganti popok?"
+    translation: "Sudah ganti popok?",
+    quickMenu: true
   },
   {
     category: "daily_care",
@@ -408,7 +463,8 @@ export const COMMON_PHRASES: readonly CommonPhrase[] = [
     category: "daily_care",
     mode: "zh",
     source: "已經吃飯了嗎？",
-    translation: "Sudah makan?"
+    translation: "Sudah makan?",
+    quickMenu: true
   },
   {
     category: "daily_care",
@@ -438,7 +494,8 @@ export const COMMON_PHRASES: readonly CommonPhrase[] = [
     category: "daily_care",
     mode: "zh",
     source: "請記得喝水",
-    translation: "Tolong ingat untuk minum air."
+    translation: "Tolong ingat untuk minum air.",
+    quickMenu: true
   },
   {
     category: "daily_care",
@@ -528,13 +585,15 @@ export const COMMON_PHRASES: readonly CommonPhrase[] = [
     category: "daily_care",
     mode: "id",
     source: "belum makan",
-    translation: "還沒吃飯。"
+    translation: "還沒吃飯。",
+    quickMenu: true
   },
   {
     category: "daily_care",
     mode: "id",
     source: "baru makan",
-    translation: "剛吃完飯。"
+    translation: "剛吃完飯。",
+    quickMenu: true
   },
   {
     category: "daily_care",
@@ -576,7 +635,8 @@ export const COMMON_PHRASES: readonly CommonPhrase[] = [
     category: "daily_care",
     mode: "id",
     source: "baru ganti popok",
-    translation: "剛換完尿布。"
+    translation: "剛換完尿布。",
+    quickMenu: true
   },
   {
     category: "daily_care",
@@ -686,7 +746,8 @@ export const COMMON_PHRASES: readonly CommonPhrase[] = [
     category: "outing_hospital",
     mode: "zh",
     source: "準備出門了",
-    translation: "Mau berangkat sekarang."
+    translation: "Mau berangkat sekarang.",
+    quickMenu: true
   },
   {
     category: "outing_hospital",
@@ -710,7 +771,8 @@ export const COMMON_PHRASES: readonly CommonPhrase[] = [
     category: "outing_hospital",
     mode: "zh",
     source: "看完醫生了",
-    translation: "Sudah selesai periksa dokter."
+    translation: "Sudah selesai periksa dokter.",
+    quickMenu: true
   },
   {
     category: "outing_hospital",
@@ -728,7 +790,8 @@ export const COMMON_PHRASES: readonly CommonPhrase[] = [
     category: "outing_hospital",
     mode: "zh",
     source: "已經到家了",
-    translation: "Sudah sampai di rumah."
+    translation: "Sudah sampai di rumah.",
+    quickMenu: true
   },
   {
     category: "outing_hospital",
@@ -812,7 +875,8 @@ export const COMMON_PHRASES: readonly CommonPhrase[] = [
     category: "outing_hospital",
     mode: "id",
     source: "mau berangkat",
-    translation: "準備出門了。"
+    translation: "準備出門了。",
+    quickMenu: true
   },
   {
     category: "outing_hospital",
@@ -878,7 +942,8 @@ export const COMMON_PHRASES: readonly CommonPhrase[] = [
     category: "outing_hospital",
     mode: "id",
     source: "di jalan pulang",
-    translation: "正在回家的路上。"
+    translation: "正在回家的路上。",
+    quickMenu: true
   },
   {
     category: "outing_hospital",
@@ -908,7 +973,8 @@ export const COMMON_PHRASES: readonly CommonPhrase[] = [
     category: "outing_hospital",
     mode: "id",
     source: "baru sampai rumah",
-    translation: "剛到家。"
+    translation: "剛到家。",
+    quickMenu: true
   },
   {
     category: "outing_hospital",
@@ -979,6 +1045,20 @@ for (const phrase of COMMON_PHRASES) {
   if (key && !COMMON_PHRASE_INDEX.has(key)) {
     COMMON_PHRASE_INDEX.set(key, phrase)
   }
+}
+
+// 依快捷選單分類順序取出標記 quickMenu 的中印代表短句，讓 /常用語 卡片永遠直接讀同一份詞庫。
+export const getCommonPhraseMenuGroups = (): CommonPhraseMenuGroup[] => {
+  return COMMON_PHRASE_MENU_CATEGORIES.map((meta) => {
+    const items = COMMON_PHRASES.filter(
+      (phrase) => phrase.quickMenu && phrase.category === meta.category
+    )
+    return {
+      ...meta,
+      zhPhrases: items.filter((phrase) => phrase.mode === "zh"),
+      idPhrases: items.filter((phrase) => phrase.mode === "id")
+    }
+  })
 }
 
 export const translateCommonPhrase = (text: string): string | null => {

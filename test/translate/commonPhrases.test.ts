@@ -5,6 +5,8 @@
 import { describe, it, expect } from "vitest"
 import {
   COMMON_PHRASES,
+  COMMON_PHRASE_MENU_CATEGORIES,
+  getCommonPhraseMenuGroups,
   normalizePhrase,
   translateCommonPhrase
 } from "../../src/translate/commonPhrases"
@@ -23,6 +25,11 @@ const RESERVED_COMMANDS = [
   "/usage",
   "kuota",
   "penggunaan",
+  "/常用語",
+  "/phrases",
+  "/kalimat",
+  "常用語",
+  "kalimat",
   "/加值",
   "/topup",
   "isi ulang",
@@ -202,6 +209,28 @@ describe("COMMON_PHRASES integrity and compatibility", () => {
     for (const phrase of COMMON_PHRASES) {
       expect(phrase.source.trim().startsWith("/"), phrase.source).toBe(false)
       expect(reservedKeys.has(normalizePhrase(phrase.source)), phrase.source).toBe(false)
+    }
+  })
+
+  it("exposes curated quick-menu groups across all 4 categories with valid local phrases", () => {
+    const groups = getCommonPhraseMenuGroups()
+    expect(groups).toHaveLength(COMMON_PHRASE_MENU_CATEGORIES.length)
+    expect(groups.map((g) => g.category)).toEqual(
+      COMMON_PHRASE_MENU_CATEGORIES.map((meta) => meta.category)
+    )
+
+    const seenKeys = new Set<string>()
+    for (const group of groups) {
+      expect(group.zhPhrases.length, `${group.category} zh`).toBeGreaterThanOrEqual(1)
+      expect(group.idPhrases.length, `${group.category} id`).toBeGreaterThanOrEqual(1)
+
+      for (const phrase of [...group.zhPhrases, ...group.idPhrases]) {
+        const key = normalizePhrase(phrase.source)
+        expect(seenKeys.has(key), `duplicate quickMenu key: ${key}`).toBe(false)
+        seenKeys.add(key)
+        expect(translateCommonPhrase(phrase.source), phrase.source).not.toBeNull()
+        expect(detectDangerSignals(phrase.source), phrase.source).toEqual([])
+      }
     }
   })
 })

@@ -711,7 +711,8 @@ The application uses a 2-tier environment setup to prevent breaking live family 
 
 To improve usability for employers and Indonesian caregivers, system commands use LINE Flex Messages instead of plain text:
 
-- **Flex Message Builders (`src/line/flexMessage.ts`)**: Generates structured interactive bubble cards for `/用量` (`/usage`, `kuota`), `/加值` (`/topup`, `isi ulang`), `/訂閱` (`/subscribe`, `langganan`), and `/說明` (`/help`, `bantuan`).
+- **Flex Message Builders (`src/line/flexMessage.ts`)**: Generates structured interactive bubble cards for `/用量` (`/usage`, `kuota`), `/加值` (`/topup`, `isi ulang`), `/訂閱` (`/subscribe`, `langganan`), and `/說明` (`/help`, `bantuan`), plus a 4-page bilingual Carousel (`buildCommonPhrasesFlexContainer`) for `/常用語` (`/phrases`, `/kalimat`, `常用語`, `kalimat`).
+- **Quick-Phrase Carousel Single Source of Truth**: `/常用語` reads only entries marked `quickMenu: true` directly from `COMMON_PHRASES` (`src/translate/commonPhrases.ts`)—3 canonical Traditional Chinese and 3 Indonesian phrases per category—so every button is guaranteed to hit local exact-match translation (0 units, no LLM, no D1/KV access) and trigger zero `safetyGuard` warnings. Button labels capitalize Indonesian first letters for readability while keeping `action.text` identical to `phrase.source`.
 - **Command Interception (`src/webhook/textCommands.ts`)**: System command requests are intercepted early before Gemini calls or quota checks. Intercepted command responses cost 0 Gemini API tokens and do not deduct from monthly quota limits.
 - **Bilingual Interface**: All card headers, progress labels, and help options present Traditional Chinese and Indonesian side-by-side to eliminate language barriers.
 

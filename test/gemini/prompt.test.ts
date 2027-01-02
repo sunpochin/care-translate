@@ -61,6 +61,19 @@ describe("buildTranslationPrompt", () => {
     expect(prompt).toContain("不要翻成「Saya benar-benar butuh Anda istirahat yang cukup」")
   })
 
+  it("preserves negation words in zh-to-id prompts without adding them to id mode or audio transcription", () => {
+    const zhPrompt = buildTranslationPrompt("zh", "不會打擾，我平常比較晚睡")
+    const idPrompt = buildTranslationPrompt("id", "Tidak apa-apa, tidak mengganggu")
+    const audioPrompt = buildAudioTranscriptionPrompt()
+
+    expect(zhPrompt).toContain("保留否定語氣")
+    expect(zhPrompt).toContain("tidak mengganggu")
+    expect(zhPrompt).toContain("不要翻成「Tidak apa-apa, mengganggu」")
+    // 句型規則只應套用在中文翻印尼文，避免干擾印翻中或逐字語音轉錄。
+    expect(idPrompt).not.toContain("保留否定語氣")
+    expect(audioPrompt).not.toContain("保留否定語氣")
+  })
+
   it("locks in specific word-choice preferences (sesama orang Indonesia, uang lembur)", () => {
     const prompt = buildTranslationPrompt("zh", "測試")
 

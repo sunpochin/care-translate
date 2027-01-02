@@ -1,4 +1,4 @@
-// 檔案用途：攔截文字訊息中的系統指令（讀取最新圖片、/用量、/加值、/訂閱、/線上付款、/說明、管理者專用 /後台），在不呼叫翻譯模型的情況下直接回覆；付費入口關閉時 /加值、/訂閱 只回價目卡。
+// 檔案用途：攔截文字訊息中的系統指令（讀取最新圖片、/用量、/常用語、/加值、/訂閱、/線上付款、/說明、管理者專用 /後台），在不呼叫翻譯模型的情況下直接回覆；付費入口關閉時 /加值、/訂閱 只回價目卡。
 // 所在層：src/webhook，排在文字翻譯流程之前的分派層；真正的照片辨識仍交給 photoHandler。
 // 主要關聯：被 src/webhook/textHandler.ts 呼叫，使用 src/auth/quota.ts、src/db/ledger.ts、src/db/products.ts、src/db/adminStats.ts、
 // src/line/flexMessage.ts 與 src/webhook/photoHandler.ts；/加值 連結的簽章與網域由 src/payment/checkoutLink.ts 產生。
@@ -11,6 +11,7 @@ import {
   buildUsageFlexContainer,
   buildSubscribeFlexContainer,
   buildHelpFlexContainer,
+  buildCommonPhrasesFlexContainer,
   buildTopUpFlexContainer,
   buildAdminStatsFlexContainer
 } from "../line/flexMessage"
@@ -269,12 +270,31 @@ export const handleTextCommand = async (
     return true
   }
 
+  // 免費常用照護短句快捷選單：直接由本地詞庫組出 4 頁 Carousel，不呼叫模型也不讀寫 D1／KV。
+  if (
+    textCmd === "/常用語" ||
+    textCmd === "/phrases" ||
+    textCmd === "/kalimat" ||
+    textCmd === "常用語" ||
+    textCmd === "kalimat"
+  ) {
+    const flex = buildCommonPhrasesFlexContainer()
+    await replyFlexWithAlert(
+      event.replyToken,
+      "免費常用照護短句選單（點擊即可秒翻） / Menu kalimat perawatan gratis (ketuk untuk terjemahan instan)",
+      flex,
+      env,
+      "回覆使用者失敗（常用短句卡片）"
+    )
+    return true
+  }
+
   // 系統指令與說明提示攔截
   if (textCmd === "/說明" || textCmd === "/help" || textCmd === "bantuan") {
     const flex = buildHelpFlexContainer()
     await replyFlexWithAlert(
       event.replyToken,
-      "系統指令說明：/用量、/訂閱、/說明",
+      "系統指令說明：/用量、/常用語、/訂閱、/說明",
       flex,
       env,
       "回覆使用者失敗（說明卡片）"

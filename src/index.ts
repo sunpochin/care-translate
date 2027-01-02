@@ -7,10 +7,13 @@ import type { Env } from "./config/env"
 import { webhookRoute } from "./routes/webhook"
 import { healthRoute } from "./routes/health"
 import { paymentRoute } from "./routes/payment"
+import { securityHeadersMiddleware } from "./routes/securityHeaders"
 import { runTranslationCanary } from "./ops/canary"
 
 const app = new Hono<{ Bindings: Env }>()
 
+// 在掛載路由前套用全站安全回應標頭，涵蓋健康檢查、Webhook 與付款 HTML 頁面。
+app.use("*", securityHeadersMiddleware)
 app.route("/", webhookRoute)
 app.route("/", healthRoute)
 app.route("/", paymentRoute)
