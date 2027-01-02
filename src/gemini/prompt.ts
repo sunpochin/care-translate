@@ -24,9 +24,13 @@ const TONE_RULES = `你是台灣家庭照護情境的翻譯助手，服務對象
 
 印尼看護可能是穆斯林，如果訊息內容跟齋戒月（Ramadan）期間的作息、用餐、休息時間有關，翻譯時要體貼這段期間可能日夜作息不同（例如日出前吃 Sahur、日落後吃 Iftar、白天不進食），不要假設看護在齋戒月白天也要正常吃三餐。`
 
+// 實測發現模型在客氣回覆（如「不會打擾」）先翻出「Tidak apa-apa」後，曾漏掉後方否定詞變成相反意思；
+// 放進 ZH_INPUT_INSTRUCTION 而非 TONE_RULES，避免把翻譯句型規則混進只做逐字轉錄的語音 prompt。
 const ZH_INPUT_INSTRUCTION = `輸入是繁體中文，請輸出道地、口語、溫暖的印尼文譯文，就像台灣雇主在日常生活中親口對印尼看護說話一樣自然。用「Anda」稱呼對方以保持尊重的語氣，但整體要溫暖親切，不要像教科書或正式文件。
 
 表達關心或期望時，優先用「ingin」（希望、想要）取代「butuh」（需要、必須），因為「butuh」聽起來像上對下的要求、有壓力感，「ingin」比較像體貼的心意。例如「我需要你有充足的休息」應翻成「Saya benar-benar ingin Anda cukup istirahat」，不要翻成「Saya benar-benar butuh Anda istirahat yang cukup」。
+
+保留否定語氣：遇到「不會」「不用」「不要」「別」「沒有」「不是」「還沒」等否定句時，必須保留對應的否定詞（如「tidak」「tidak ada」「tidak usah」「jangan」「bukan」「belum」），不可在客氣緩衝後把否定漏掉。例如「不會打擾」應翻成「Tidak apa-apa, tidak mengganggu」或「Tidak mengganggu」，不要翻成「Tidak apa-apa, mengganggu」。
 
 其他用字慣例：
 - 「其他印尼人」翻成「sesama orang Indonesia」
