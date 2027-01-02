@@ -454,10 +454,10 @@ paymentRoute.post("/payment/checkout", async (c) => {
     return c.html(UNAVAILABLE_PAGE, 503)
   }
 
-  // 在建單前先驗證金流跳轉網址，避免誤設非 https（非本機 loopback）網址時，
-  // CSP form-action 會濾掉該 origin 導致瀏覽器擋下自動提交，卻已留下 pending 訂單佔住月上限。
-  const gatewayUrl = c.env.NEWEBPAY_PAY_GATEWAY_URL ?? DEFAULT_GATEWAY_URL
-  if (!extractSafeOrigin(gatewayUrl)) {
+  // 在建單前先驗證金流跳轉網址，避免誤設非 https（非本機請求亦拒絕 loopback http:）或帶 userinfo 的網址時，
+  // CSP form-action 濾掉該 origin 導致瀏覽器擋下自動提交，卻已留下 pending 訂單佔住月上限。
+  const gatewayUrl = (c.env.NEWEBPAY_PAY_GATEWAY_URL ?? DEFAULT_GATEWAY_URL).trim()
+  if (!extractSafeOrigin(gatewayUrl, { allowLoopbackHttp: isLocalLoopback })) {
     safeLog({ type: "payment_gateway_url_invalid" })
     return c.html(UNAVAILABLE_PAGE, 503)
   }
@@ -507,7 +507,8 @@ paymentRoute.post("/payment/checkout", async (c) => {
   return c.html(renderGatewayForm(gatewayUrl, trade, scriptNonce), 200, {
     "Content-Security-Policy": buildPaymentHtmlCsp({
       scriptNonce,
-      formActionOrigins: [gatewayUrl]
+      formActionOrigins: [gatewayUrl],
+      allowLoopbackHttp: isLocalLoopback
     })
   })
 })

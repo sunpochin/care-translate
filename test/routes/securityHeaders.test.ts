@@ -4,22 +4,22 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import app from "../../src/index"
-import { buildPaymentHtmlCsp } from "../../src/routes/securityHeaders"
+import { buildPaymentHtmlCsp, extractSafeOrigin } from "../../src/routes/securityHeaders"
 import { signCheckoutLink } from "../../src/payment/checkoutLink"
 import { createTestD1, fakeLineUserId, type TestD1 } from "../helpers/d1"
 import type { Env } from "../../src/config/env"
 
-const makeEnv = (overrides: Partial<Env> = {}): Env =>
-  ({
-    LINE_CHANNEL_SECRET: "mock-secret",
-    PAYMENTS_ENABLED: "true",
-    CHECKOUT_LINK_SECRET: "mock-checkout-secret-at-least-32-bytes-long",
-    NEWEBPAY_MERCHANT_ID: "MOCK_MERCHANT",
-    NEWEBPAY_HASH_KEY: "0123456789abcdef0123456789abcdef",
-    NEWEBPAY_HASH_IV: "0123456789abcdef",
-    DB: {} as D1Database,
-    ...overrides
-  }) as unknown as Env
+const makeEnv = (overrides: Partial<Env> = {}): Env => ({
+  LINE_CHANNEL_SECRET: "mock-secret",
+  LINE_CHANNEL_ACCESS_TOKEN: "mock-access-token",
+  GEMINI_API_KEY: "mock-gemini-key",
+  PAYMENTS_ENABLED: "true",
+  CHECKOUT_LINK_SECRET: "mock-checkout-secret-at-least-32-bytes-long",
+  NEWEBPAY_MERCHANT_ID: "MOCK_MERCHANT",
+  NEWEBPAY_HASH_KEY: "0123456789abcdef0123456789abcdef",
+  NEWEBPAY_HASH_IV: "0123456789abcdef",
+  ...overrides
+})
 
 describe("securityHeadersMiddleware", () => {
   it("applies strict baseline headers to API routes and 404 responses", async () => {
@@ -55,7 +55,7 @@ describe("securityHeadersMiddleware", () => {
     expect(returnRes.headers.get("Content-Security-Policy")).toContain("form-action 'self'")
 
     const checkoutRes = await app.request("/payment/checkout", {}, makeEnv())
-    expect(checkoutRes.status).toBe(403)
+    expect(checkoutRes.status).toBe(503)
     expect(checkoutRes.headers.get("Content-Security-Policy")).toContain("script-src 'none'")
     expect(checkoutRes.headers.get("X-Content-Type-Options")).toBe("nosniff")
   })
@@ -66,13 +66,26 @@ describe("securityHeadersMiddleware", () => {
       formActionOrigins: [
         "https://ccore.newebpay.com/MPG/mpg_gateway",
         "javascript:alert(1)",
-        "http://evil.example/pay"
+        "http://evil.example/pay",
+        "http://127.0.0.1:8787/pay",
+        "http://localhost/pay",
+        "https://ccore.newebpay.com@evil.example/pay"
       ]
     })
     expect(csp).toContain("script-src 'nonce-abc123=='")
     expect(csp).toContain("form-action 'self' https://ccore.newebpay.com")
     expect(csp).not.toContain("javascript:")
     expect(csp).not.toContain("evil.example")
+    expect(csp).not.toContain("127.0.0.1")
+    expect(csp).not.toContain("localhost")
+
+    expect(extractSafeOrigin("http://127.0.0.1:8787/pay")).toBeNull()
+    expect(extractSafeOrigin("http://127.0.0.1:8787/pay", { allowLoopbackHttp: true })).toBe(
+      "http://127.0.0.1:8787"
+    )
+    expect(
+      extractSafeOrigin("https://user:pass@ccore.newebpay.com/pay", { allowLoopbackHttp: true })
+    ).toBeNull()
   })
 })
 
@@ -88,10 +101,14 @@ describe("POST /payment/checkout CSP & gateway validation", () => {
     await d1?.dispose()
   })
 
-  const postCheckout = async (tenantId: string, envOverrides: Partial<Env> = {}) => {
+  const postCheckout = async (
+    tenantId: string,
+    envOverrides: Partial<Env> = {},
+    requestUrl = "http://localhost/payment/checkout"
+  ) => {
     const signed = await signCheckoutLink(tenantId, checkoutSecret)
     return app.request(
-      "http://localhost/payment/checkout",
+      requestUrl,
       {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -111,19 +128,56 @@ describe("POST /payment/checkout CSP & gateway validation", () => {
     )
   }
 
-  it("rejects unsafe gateway URL with 503 before creating a pending order", async () => {
-    const tenantId = fakeLineUserId()
-    const res = await postCheckout(tenantId, {
-      NEWEBPAY_PAY_GATEWAY_URL: "http://evil.example/pay"
-    })
-    expect(res.status).toBe(503)
-    expect(res.headers.get("Content-Security-Policy")).toContain("script-src 'none'")
+  it("returns 403 with script-src 'none' for unsigned GET /payment/checkout when DB is bound", async () => {
+    const checkoutRes = await app.request("/payment/checkout", {}, makeEnv({ DB: d1.db }))
+    expect(checkoutRes.status).toBe(403)
+    expect(checkoutRes.headers.get("Content-Security-Policy")).toContain("script-src 'none'")
+    expect(checkoutRes.headers.get("X-Content-Type-Options")).toBe("nosniff")
+  })
 
-    const row = await d1.db
-      .prepare("SELECT COUNT(*) AS n FROM prepaid_orders WHERE tenant_id = ?")
-      .bind(tenantId)
-      .first<{ n: number }>()
-    expect(row?.n).toBe(0)
+  it.each([
+    { label: "http remote URL", gatewayUrl: "http://evil.example/pay" },
+    { label: "http 127.0.0.1 on non-loopback request", gatewayUrl: "http://127.0.0.1:8787/pay" },
+    { label: "http localhost on non-loopback request", gatewayUrl: "http://localhost/pay" },
+    {
+      label: "userinfo phishing URL",
+      gatewayUrl: "https://ccore.newebpay.com@evil.example/pay"
+    },
+    { label: "empty gateway URL", gatewayUrl: "" },
+    { label: "whitespace gateway URL", gatewayUrl: "   " }
+  ])(
+    "rejects unsafe gateway URL ($label) with 503 before creating a pending order",
+    async ({ gatewayUrl }) => {
+      const tenantId = fakeLineUserId()
+      const res = await postCheckout(
+        tenantId,
+        { NEWEBPAY_PAY_GATEWAY_URL: gatewayUrl },
+        "https://example.test/payment/checkout"
+      )
+      expect(res.status).toBe(503)
+      expect(res.headers.get("Content-Security-Policy")).toContain("script-src 'none'")
+
+      const row = await d1.db
+        .prepare("SELECT COUNT(*) AS n FROM prepaid_orders WHERE tenant_id = ?")
+        .bind(tenantId)
+        .first<{ n: number }>()
+      expect(row?.n).toBe(0)
+    }
+  )
+
+  it("allows loopback http gateway URL only on loopback requests", async () => {
+    const tenantId = fakeLineUserId()
+    const res = await postCheckout(
+      tenantId,
+      { NEWEBPAY_PAY_GATEWAY_URL: "  http://127.0.0.1:8787/pay  " },
+      "http://localhost/payment/checkout"
+    )
+    expect(res.status).toBe(200)
+    expect(res.headers.get("Content-Security-Policy")).toContain(
+      "form-action 'self' http://127.0.0.1:8787"
+    )
+    const html = await res.text()
+    expect(html).toContain('action="http://127.0.0.1:8787/pay"')
   })
 
   it("emits matching per-request script nonce and gateway origin in CSP on successful checkout", async () => {

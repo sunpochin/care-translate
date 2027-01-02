@@ -19,13 +19,19 @@ export const generateCspNonce = (): string => {
   return btoa(binary)
 }
 
-// 僅接受 https: URL 的 origin（本機隔離測試允許 127.0.0.1/localhost http:），避免異常設定汙染 form-action。
-export const extractSafeOrigin = (rawUrl: string | undefined): string | null => {
+// 預設僅接受不含 userinfo 的 https: URL origin；僅在明確指定 allowLoopbackHttp（本機 loopback 請求）時
+// 才允許 127.0.0.1／localhost http:，避免非本機誤設把結帳表單導向明文 HTTP 或本機位址。
+export const extractSafeOrigin = (
+  rawUrl: string | undefined,
+  options?: { allowLoopbackHttp?: boolean }
+): string | null => {
   if (!rawUrl?.trim()) return null
   try {
     const parsed = new URL(rawUrl.trim())
+    if (parsed.username || parsed.password) return null
     if (parsed.protocol === "https:") return parsed.origin
     if (
+      options?.allowLoopbackHttp &&
       parsed.protocol === "http:" &&
       (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost")
     ) {
@@ -41,12 +47,15 @@ export const extractSafeOrigin = (rawUrl: string | undefined): string | null => 
 export const buildPaymentHtmlCsp = (options?: {
   scriptNonce?: string
   formActionOrigins?: Array<string | null | undefined>
+  allowLoopbackHttp?: boolean
 }): string => {
   const scriptSrc = options?.scriptNonce ? `'nonce-${options.scriptNonce}'` : "'none'"
   const extraOrigins = Array.from(
     new Set(
       (options?.formActionOrigins ?? [])
-        .map((url) => extractSafeOrigin(url ?? undefined))
+        .map((url) =>
+          extractSafeOrigin(url ?? undefined, { allowLoopbackHttp: options?.allowLoopbackHttp })
+        )
         .filter((origin): origin is string => origin !== null)
     )
   )
