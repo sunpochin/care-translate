@@ -403,16 +403,25 @@ describe("parseJoinEvents", () => {
     ])
   })
 
-  it("略過缺少 replyToken 或缺少 groupId／roomId 的異常 join 事件", () => {
+  it("略過缺少或型別異常的 replyToken、groupId／roomId，且空字串 groupId 可退回 roomId", () => {
     const body: LineWebhookBody = {
       destination: "x",
       events: [
         { type: "join", source: { type: "group", groupId: "G-1" } },
         { type: "join", replyToken: "", source: { type: "group", groupId: "G-2" } },
-        { type: "join", replyToken: "r-no-group", source: { type: "user", userId: "U-1" } }
+        { type: "join", replyToken: "   ", source: { type: "group", groupId: "G-2" } },
+        { type: "join", replyToken: "r-no-group", source: { type: "user", userId: "U-1" } },
+        { type: "join", replyToken: "r-blank-group", source: { type: "group", groupId: "   " } },
+        { type: "join", replyToken: "r-num-group", source: { type: "group", groupId: 123 } },
+        {
+          type: "join",
+          replyToken: "r-room-fallback",
+          webhookEventId: 999,
+          source: { type: "room", groupId: "", roomId: "R-2" }
+        }
       ]
     }
 
-    expect(parseJoinEvents(body)).toEqual([])
+    expect(parseJoinEvents(body)).toEqual([{ replyToken: "r-room-fallback", groupId: "R-2" }])
   })
 })

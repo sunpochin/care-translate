@@ -118,25 +118,43 @@ export const parseMessageEventSources = (body: LineWebhookBody): ParsedMessageSo
 }
 
 // 只解析帶有非空 replyToken 與 groupId／roomId 的 join 事件：
-// 少了群組識別的異常事件直接略過，避免誤進一對一私訊授權路徑。
+// 少了群組識別或型別異常的欄位直接略過，避免在 waitUntil 前讓 maskLineId 拋 TypeError 或誤進一對一私訊授權路徑。
+const nonEmptyString = (value: unknown): string | undefined =>
+  typeof value === "string" && value.trim().length > 0 ? value : undefined
+
 export const parseJoinEvents = (body: LineWebhookBody): ParsedJoinEvent[] => {
   const events: ParsedJoinEvent[] = []
   for (const event of body.events) {
-    if (event.type !== "join" || typeof event.replyToken !== "string" || !event.replyToken) {
-      continue
-    }
-    const joinEvent = event as {
-      webhookEventId?: string
-      deliveryContext?: { isRedelivery?: boolean }
-      source?: { groupId?: string; roomId?: string }
-    }
-    const groupId = extractGroupId(joinEvent.source ?? {})
+    if (event.type !== "join") continue
+    const replyToken = nonEmptyString(event.replyToken)
+    if (!replyToken) continue
+
+    const source =
+      "source" in event && typeof event.source === "object" && event.source !== null
+        ? event.source
+        : undefined
+    const rawGroupId = source && "groupId" in source ? nonEmptyString(source.groupId) : undefined
+    const rawRoomId = source && "roomId" in source ? nonEmptyString(source.roomId) : undefined
+    const groupId = rawGroupId ?? rawRoomId
     if (!groupId) continue
+
+    const rawEventId = "webhookEventId" in event ? nonEmptyString(event.webhookEventId) : undefined
+    const deliveryContext =
+      "deliveryContext" in event &&
+      typeof event.deliveryContext === "object" &&
+      event.deliveryContext !== null
+        ? event.deliveryContext
+        : undefined
+    const isRedelivery =
+      deliveryContext !== undefined &&
+      "isRedelivery" in deliveryContext &&
+      deliveryContext.isRedelivery === true
+
     events.push({
-      replyToken: event.replyToken,
+      replyToken,
       groupId,
-      ...(joinEvent.webhookEventId ? { eventId: joinEvent.webhookEventId } : {}),
-      ...(joinEvent.deliveryContext?.isRedelivery ? { isRedelivery: true } : {})
+      ...(rawEventId ? { eventId: rawEventId } : {}),
+      ...(isRedelivery ? { isRedelivery: true } : {})
     })
   }
   return events
