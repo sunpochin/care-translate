@@ -1,4 +1,4 @@
-// 檔案用途：驗證系統指令攔截（/用量、/加值、/訂閱、/說明）會直接回覆卡片且不呼叫翻譯模型。
+// 檔案用途：驗證系統指令攔截（/用量、/常用語、/加值、/訂閱、/說明）會直接回覆卡片且不呼叫翻譯模型。
 // 所在層：test/webhook，保護 src/webhook/textCommands.ts 的攔截順序與回覆內容。
 // 主要關聯：以模擬 LINE 與 Gemini 走完整個 webhook 入口；共用輔助函式在 test/helpers/webhook.ts。
 
@@ -374,6 +374,126 @@ describe("POST /webhook 系統指令", () => {
       const lineBody = JSON.parse((lineCallArgs![1] as RequestInit).body as string)
       expect(lineBody.messages[0].type).toBe("flex")
       expect(lineBody.messages[0].altText).toContain("系統指令說明")
+    })
+
+    it.each(["/常用語", "/kalimat", "kalimat"])(
+      "當輸入 %s 時應回傳 4 頁 Carousel 常用短句選單且不呼叫模型或查詢 D1",
+      async (commandText) => {
+        const fetchSpy = vi.fn().mockResolvedValue({ ok: true })
+        vi.stubGlobal("fetch", fetchSpy)
+        const prepareSpy = vi.fn()
+        const mockDb = { prepare: prepareSpy } as unknown as D1Database
+        const { ctx, waitForBackgroundTasks } = createExecutionContext()
+
+        const rawBody = JSON.stringify({
+          destination: "x",
+          events: [
+            {
+              type: "message",
+              replyToken: "reply-phrases-token",
+              source: { type: "user", userId: "U-phrases-user" },
+              message: { type: "text", text: commandText }
+            }
+          ]
+        })
+        const signature = await signBody(rawBody)
+
+        const response = await app.request(
+          "/webhook",
+          {
+            method: "POST",
+            headers: { "x-line-signature": signature, "Content-Type": "application/json" },
+            body: rawBody
+          },
+          { ...TEST_ENV, DB: mockDb },
+          ctx
+        )
+        await waitForBackgroundTasks()
+
+        expect(response.status).toBe(200)
+        expect(prepareSpy).not.toHaveBeenCalled()
+        expect(fetchSpy).toHaveBeenCalledTimes(1)
+
+        const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit]
+        expect(url).toContain("message/reply")
+        const lineBody = JSON.parse(String(init.body))
+        expect(lineBody.messages[0].type).toBe("flex")
+        expect(lineBody.messages[0].contents.type).toBe("carousel")
+        expect(lineBody.messages[0].contents.contents).toHaveLength(4)
+      }
+    )
+
+    it("點擊 /常用語 卡片按鈕送出的短句應命中本地翻譯而不呼叫 Gemini／OpenAI", async () => {
+      const fetchSpy = vi.fn().mockResolvedValue({ ok: true })
+      vi.stubGlobal("fetch", fetchSpy)
+      const { ctx, waitForBackgroundTasks } = createExecutionContext()
+
+      const menuRaw = JSON.stringify({
+        destination: "x",
+        events: [
+          {
+            type: "message",
+            replyToken: "reply-menu",
+            source: { type: "user", userId: "U-phrases-user" },
+            message: { type: "text", text: "/常用語" }
+          }
+        ]
+      })
+      await app.request(
+        "/webhook",
+        {
+          method: "POST",
+          headers: {
+            "x-line-signature": await signBody(menuRaw),
+            "Content-Type": "application/json"
+          },
+          body: menuRaw
+        },
+        TEST_ENV,
+        ctx
+      )
+      await waitForBackgroundTasks()
+
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      const menuBody = JSON.parse(String((fetchSpy.mock.calls[0]![1] as RequestInit).body))
+      const firstButtonText = menuBody.messages[0].contents.contents[0].body.contents.find(
+        (node: { type: string }) => node.type === "button"
+      ).action.text as string
+
+      fetchSpy.mockClear()
+
+      const tapRaw = JSON.stringify({
+        destination: "x",
+        events: [
+          {
+            type: "message",
+            replyToken: "reply-tap",
+            source: { type: "user", userId: "U-phrases-user" },
+            message: { type: "text", id: "m-tap", text: firstButtonText }
+          }
+        ]
+      })
+      const tapResponse = await app.request(
+        "/webhook",
+        {
+          method: "POST",
+          headers: {
+            "x-line-signature": await signBody(tapRaw),
+            "Content-Type": "application/json"
+          },
+          body: tapRaw
+        },
+        TEST_ENV,
+        ctx
+      )
+      await waitForBackgroundTasks()
+
+      expect(tapResponse.status).toBe(200)
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      const [tapUrl, tapInit] = fetchSpy.mock.calls[0] as [string, RequestInit]
+      expect(tapUrl).toContain("message/reply")
+      const tapReply = JSON.parse(String(tapInit.body)).messages[0].text as string
+      expect(tapReply).toMatch(/ \((Lokal|本地)\)$/)
     })
   })
 })
