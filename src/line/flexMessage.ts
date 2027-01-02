@@ -1,6 +1,6 @@
-// 檔案用途：組裝用量、訂閱、說明、常用短句快捷選單、加值、管理者後台統計與藥袋／回診單照片辨識的 LINE Flex Message 卡片，所有使用者可見文字皆中印雙語並列。
+// 檔案用途：組裝用量、訂閱、說明、常用短句快捷選單、群組新手引導、加值、管理者後台統計與藥袋／回診單照片辨識的 LINE Flex Message 卡片，所有使用者可見文字皆中印雙語並列。
 // 所在層：src/line，純資料組裝（Record<string, unknown> 泡泡結構），不呼叫任何外部 API。
-// 主要關聯：被 src/webhook/textCommands.ts 與 src/webhook/photoHandler.ts 呼叫，資料分別來自 src/auth/quota.ts、src/db/ledger.ts、src/db/products.ts、src/db/adminStats.ts、src/billing/topUpCap.ts、src/translate/commonPhrases.ts、src/translate/photoGuard.ts 與 src/translate/safetyGuard.ts。
+// 主要關聯：被 src/webhook/textCommands.ts、src/webhook/groupJoinHandler.ts 與 src/webhook/photoHandler.ts 呼叫，資料分別來自 src/auth/quota.ts、src/db/ledger.ts、src/db/products.ts、src/db/adminStats.ts、src/billing/topUpCap.ts、src/translate/commonPhrases.ts、src/translate/photoGuard.ts 與 src/translate/safetyGuard.ts。
 
 import { DAILY_LIMIT_UNITS, FREE_MONTHLY_LIMIT_UNITS, type QuotaCheckResult } from "../auth/quota"
 import type { RecentUsageEvent } from "../db/ledger"
@@ -606,6 +606,135 @@ export const buildCommonPhrasesFlexContainer = (): Record<string, unknown> => {
   return {
     type: "carousel",
     contents
+  }
+}
+
+// 建立群組首次拉入 bot（join 事件）的雙語新手引導卡片。
+// 刻意不寫推廣期或額度數字（與 GROUP_ONLY_HINT_MESSAGE 一致），未來調整免費額度時不必回頭改歡迎卡文案；
+// 底部按鈕只引用既有的 /說明 與 /用量，確保本功能獨立於其他選單功能運作。
+export const buildGroupJoinWelcomeFlexContainer = (): Record<string, unknown> => {
+  return {
+    type: "bubble",
+    header: {
+      type: "box",
+      layout: "vertical",
+      backgroundColor: "#00897B",
+      paddingAll: "md",
+      contents: [
+        {
+          type: "text",
+          text: "👋 歡迎加入好溝通翻譯",
+          weight: "bold",
+          size: "lg",
+          color: "#FFFFFF",
+          wrap: true
+        },
+        {
+          type: "text",
+          text: "Selamat Datang",
+          size: "sm",
+          color: "#E0F2F1"
+        }
+      ]
+    },
+    body: {
+      type: "box",
+      layout: "vertical",
+      spacing: "md",
+      contents: [
+        {
+          type: "box",
+          layout: "vertical",
+          spacing: "xs",
+          contents: [
+            {
+              type: "text",
+              text: "💬 文字與語音 / Teks & Suara",
+              weight: "bold",
+              size: "sm",
+              color: "#00695C"
+            },
+            {
+              type: "text",
+              text: "直接傳繁體中文或印尼文即可自動雙向翻譯（語音最長 60 秒）。\nKirim pesan teks atau suara Mandarin/Indonesia untuk terjemahan otomatis (suara maks. 60 detik).",
+              size: "xs",
+              color: "#444444",
+              wrap: true
+            }
+          ]
+        },
+        {
+          type: "box",
+          layout: "vertical",
+          spacing: "xs",
+          contents: [
+            {
+              type: "text",
+              text: "📷 藥袋與照片 / Foto Resep & Catatan",
+              weight: "bold",
+              size: "sm",
+              color: "#00695C"
+            },
+            {
+              type: "text",
+              text: '傳送照片後點「讀取文字 / Baca Teks」即可辨識翻譯。\nKirim foto lalu ketuk "Baca Teks" untuk membaca dan menerjemahkan.',
+              size: "xs",
+              color: "#444444",
+              wrap: true
+            }
+          ]
+        },
+        {
+          type: "box",
+          layout: "vertical",
+          spacing: "xs",
+          contents: [
+            {
+              type: "text",
+              text: "ℹ️ 指令與用量 / Perintah & Kuota",
+              weight: "bold",
+              size: "sm",
+              color: "#00695C"
+            },
+            {
+              type: "text",
+              text: "隨時點下方按鈕看使用說明或查詢額度。\nKetuk tombol di bawah kapan saja untuk melihat bantuan atau cek kuota.",
+              size: "xs",
+              color: "#444444",
+              wrap: true
+            }
+          ]
+        }
+      ]
+    },
+    footer: {
+      type: "box",
+      layout: "vertical",
+      spacing: "sm",
+      contents: [
+        {
+          type: "button",
+          style: "primary",
+          color: "#00897B",
+          height: "sm",
+          action: {
+            type: "message",
+            label: "使用說明 / Bantuan",
+            text: "/說明"
+          }
+        },
+        {
+          type: "button",
+          style: "secondary",
+          height: "sm",
+          action: {
+            type: "message",
+            label: "查詢用量 / Cek Kuota",
+            text: "/用量"
+          }
+        }
+      ]
+    }
   }
 }
 

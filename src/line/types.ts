@@ -67,3 +67,12 @@ export interface ParsedImageEvent {
   groupId?: string
   messageId: string
 }
+
+// 群組或多人聊天室首次拉入 bot（join 事件）；只保留非空的 groupId（或 roomId），
+// 避免異常事件缺少群組識別時誤落入一對一私訊白名單判斷。
+export interface ParsedJoinEvent {
+  replyToken: string
+  eventId?: string
+  isRedelivery?: boolean
+  groupId: string
+}
