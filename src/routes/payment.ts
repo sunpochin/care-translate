@@ -7,6 +7,7 @@
 import { Hono } from "hono"
 import type { Env } from "../config/env"
 import { isPaymentsEnabled } from "../config/env"
+import { buildPaymentHtmlCsp, extractSafeOrigin, generateCspNonce } from "./securityHeaders"
 import { safeLog } from "../privacy/logGuard"
 import {
   createNewebPayTrade,
@@ -47,6 +48,15 @@ import {
 } from "../db/orders"
 
 export const paymentRoute = new Hono<{ Bindings: Env }>()
+
+// 所有付款 HTML 頁面（結帳、錯誤頁、回傳頁）一律附帶嚴格 CSP；只有藍新自動跳轉頁另行帶入單次 nonce 與金流 form-action。
+paymentRoute.use("*", async (c, next) => {
+  await next()
+  const contentType = c.res.headers.get("Content-Type") ?? ""
+  if (contentType.includes("text/html") && !c.res.headers.has("Content-Security-Policy")) {
+    c.res.headers.set("Content-Security-Policy", buildPaymentHtmlCsp())
+  }
+})
 
 // 預設指向藍新測試環境（ccore）。正式收款前要另外設定 NEWEBPAY_PAY_GATEWAY_URL 指向 core.newebpay.com，
 // 並換成正式特店的 MerchantID／HashKey／HashIV；本票只做到 staging，不開正式收款。
@@ -286,7 +296,8 @@ const renderCapReachedPage = (usage: MonthlyTopUpUsage | null, now: Date): strin
 // 自動提交表單，無縫跳轉至藍新刷卡頁；TradeInfo／TradeSha 是我們自己算出的 hex，MerchantID 來自設定。
 const renderGatewayForm = (
   gatewayUrl: string,
-  trade: NewebPayTradeParams
+  trade: NewebPayTradeParams,
+  scriptNonce: string
 ): string => `<!DOCTYPE html>
 <html lang="zh-Hant">
   <head>
@@ -301,7 +312,7 @@ const renderGatewayForm = (
       <input type="hidden" name="TradeSha" value="${escapeHtml(trade.TradeSha)}" />
       <input type="hidden" name="Version" value="${escapeHtml(trade.Version)}" />
     </form>
-    <script>document.getElementById('newebpay-form').submit();</script>
+    <script nonce="${scriptNonce}">document.getElementById('newebpay-form').submit();</script>
   </body>
 </html>`
 
@@ -443,6 +454,14 @@ paymentRoute.post("/payment/checkout", async (c) => {
     return c.html(UNAVAILABLE_PAGE, 503)
   }
 
+  // 在建單前先驗證金流跳轉網址，避免誤設非 https（非本機請求亦拒絕 loopback http:）或帶 userinfo 的網址時，
+  // CSP form-action 濾掉該 origin 導致瀏覽器擋下自動提交，卻已留下 pending 訂單佔住月上限。
+  const gatewayUrl = (c.env.NEWEBPAY_PAY_GATEWAY_URL ?? DEFAULT_GATEWAY_URL).trim()
+  if (!extractSafeOrigin(gatewayUrl, { allowLoopbackHttp: isLocalLoopback })) {
+    safeLog({ type: "payment_gateway_url_invalid" })
+    return c.html(UNAVAILABLE_PAGE, 503)
+  }
+
   const orderId = generateOrderId()
   // 同一個 now 算上限範圍與說明頁的重置日期，避免剛好跨過午夜時兩邊講的是不同月份。
   const now = new Date()
@@ -484,7 +503,14 @@ paymentRoute.post("/payment/checkout", async (c) => {
   )
 
   safeLog({ type: "payment_checkout_created", detail: orderId })
-  return c.html(renderGatewayForm(c.env.NEWEBPAY_PAY_GATEWAY_URL ?? DEFAULT_GATEWAY_URL, trade))
+  const scriptNonce = generateCspNonce()
+  return c.html(renderGatewayForm(gatewayUrl, trade, scriptNonce), 200, {
+    "Content-Security-Policy": buildPaymentHtmlCsp({
+      scriptNonce,
+      formActionOrigins: [gatewayUrl],
+      allowLoopbackHttp: isLocalLoopback
+    })
+  })
 })
 
 // checkQuota 的 KV 快取存著 availableUnits，最長 24 小時；不清掉的話剛加值的人還會被舊餘額擋住。
